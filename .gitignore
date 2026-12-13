@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+workspaces/
+tools/ocr_vision
+web/node_modules/
+web/dist/
+.env
+.env.*
+!.env.example
