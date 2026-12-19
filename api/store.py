@@ -1,0 +1,676 @@
+"""One folder per project: JSON beside the video in media/.
+
+The folder is on this machine or in a bucket; api.files hides which. Anything
+that needs the video itself is a task at the bottom of this file, and
+api.jobs decides where tasks run.
+"""
+import re
+import shutil
+import threading
+import uuid
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from api import files, jobs, media
+from cricreel import config
+from cricreel.workspace import WORKSPACES, key_for
+
+LOCK = threading.Lock()
+SAFE = re.compile(r"^[\w-]{1,80}$")
+POSITIONS = {"top", "center", "bottom"}
+STYLES = {"classic", "boxed", "outline", "highlight", "bar"}
+EFFECTS = {"none", "fade"}
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+_read = files.read_json
+_write = files.write_json
+# Where in a moment its poster frame is taken. The web asks for start + this.
+POSTER_AT = 4.5
+
+
+def folder_for(project_id):
+    if not SAFE.match(project_id or ""):
+        raise KeyError(project_id)
+    return WORKSPACES / project_id
+
+
+def source_path(project_id):
+    return folder_for(project_id) / "media" / "source.mp4"
+
+
+def _frame_file(project_id, t):
+    t = max(0.0, round(float(t), 1))
+    return folder_for(project_id) / "frames" / f"{int(t * 10):07d}.jpg", t
+
+
+def frame_path(project_id, t):
+    """A cached still at t seconds, made the first time it is asked for."""
+    dest, t = _frame_file(project_id, t)
+    if files.REMOTE:
+        return dest  # made by the scan; see _posters
+    src = source_path(project_id)
+    if not src.exists():
+        raise KeyError(project_id)
+    if not dest.exists():
+        media.frame(src, dest, t)
+    return dest
+
+
+def _posters(project_id, rows):
+    """With a bucket the API has no video to cut stills from, so the scan makes them."""
+    if not files.REMOTE:
+        return
+    src = source_path(project_id)
+    for row in rows:
+        dest, t = _frame_file(project_id, row["start"] + POSTER_AT)
+        try:
+            media.frame(src, dest, t)
+            files.publish(dest, "image/jpeg")
+        except Exception:
+            pass
+
+
+def _project_file(project_id):
+    return folder_for(project_id) / "project.json"
+
+
+def _clips_file(project_id):
+    return folder_for(project_id) / "clips.json"
+
+
+def _merge_file(project_id):
+    return folder_for(project_id) / "merge.json"
+
+
+def _events_file(project_id):
+    return folder_for(project_id) / "events.json"
+
+
+def _detector():
+    from cricreel.highlights.events import DETECTOR
+    return DETECTOR
+
+
+def load_highlights(project_id):
+    """The moments from the last scan. None are shown if an older detector made them."""
+    data = load(project_id)
+    if data["highlights_status"] != "ready":
+        return []
+    return _read(_events_file(project_id), [])
+
+
+def _resync_clips(project_id, rows):
+    """Bring clips that came from moments into line with a fresh set of moments.
+
+    A clip nobody has re-timed by hand follows its moment to the new times. If
+    the new scan no longer has that moment, the clip is dropped, so a wrong
+    moment cannot outlive the scan that made it.
+    """
+    from cricreel.highlights.events import event_key
+    by_key = {}
+    for row in rows:
+        by_key.setdefault(event_key(row), row)
+    gone = []
+    with LOCK:
+        clips = _read(_clips_file(project_id), [])
+        for clip in clips:
+            if not clip.get("auto"):
+                continue
+            row = by_key.get(clip.get("event_key") or "")
+            if row is None:
+                gone.append(clip["id"])
+            elif (clip["start"], clip["end"]) != (round(row["start"], 3), round(row["end"], 3)):
+                clip["start"], clip["end"] = round(row["start"], 3), round(row["end"], 3)
+                clip["exported"] = False
+        _write(_clips_file(project_id), clips)
+    for clip_id in gone:
+        delete_clip(project_id, clip_id)
+    return gone
+
+
+def _set_highlights(project_id, status, error=""):
+    with LOCK:
+        data = load(project_id)
+        data["highlights_status"] = status
+        data["highlights_error"] = error
+        _save_project(data)
+
+
+def _coverage_file(project_id):
+    return folder_for(project_id) / "coverage.json"
+
+
+def _card_file(project_id):
+    return folder_for(project_id) / "match.json"
+
+
+def load_coverage(project_id):
+    folder_for(project_id)
+    return _read(_coverage_file(project_id), [])
+
+
+def load_card(project_id):
+    """The saved scorecard as a Match, or None."""
+    from cricreel.models import Match
+    try:
+        data = _read(_card_file(project_id), None)
+        return Match.from_dict(data) if data else None
+    except Exception:
+        return None
+
+
+def _card_line(match):
+    return "  ·  ".join(f"{inn.team} {inn.runs}/{inn.wickets} ({inn.overs})" for inn in match.innings)
+
+
+def save_scorecard(project_id, url="", html=""):
+    """Attach a CricHeroes scorecard from its link or from a saved page."""
+    if html:
+        return _save_scorecard(project_id, html=html)
+    # Opening a link goes where the downloads go: the worker has the YouTube session.
+    return jobs.call("scorecard", project_id, url)
+
+
+def _save_scorecard(project_id, url="", html=""):
+    from cricreel.scorecard.cricheroes import ScorecardError, fetch, from_html
+    folder_for(project_id)
+    try:
+        match = from_html(html, "upload") if html else fetch((url or "").strip())
+    except ScorecardError as exc:
+        raise ValueError(str(exc))
+    except Exception:
+        raise ValueError("Could not open that scorecard.")
+    _write(_card_file(project_id), match.to_dict())
+    with LOCK:
+        data = load(project_id)
+        data["scorecard"] = _card_line(match)
+        _save_project(data)
+    return load(project_id)
+
+
+def _set_progress(project_id, share):
+    with LOCK:
+        data = load(project_id)
+        data["highlights_progress"] = round(float(share), 3)
+        _save_project(data)
+
+
+def detect_highlights(project_id):
+    data = load(project_id)
+    if data["status"] != "ready":
+        raise ValueError("The video is not ready yet.")
+    if data.get("highlights_status") == "running":
+        return data
+    _set_highlights(project_id, "running")
+    _set_progress(project_id, 0)
+    jobs.start("detect", project_id)
+    return load(project_id)
+
+
+def _scan_window(project_id, start, span):
+    from cricreel.highlights import scan
+    if not files.fetch(source_path(project_id)):
+        raise ValueError("The video is not there any more.")
+    return scan.scan_window(source_path(project_id), start, span)
+
+
+def _detect(project_id):
+    try:
+        from cricreel import highlights
+        from cricreel.highlights import scan as scanner
+        data = load(project_id)
+        url = data.get("url") or ""
+        match = load_card(project_id)
+        if match is None and url:
+            # No card attached yet: look for the CricHeroes link under the video.
+            try:
+                _save_scorecard(project_id, url=url)
+                match = load_card(project_id)
+            except Exception:
+                match = None
+        # Reading the bar is the slow part and only depends on the video,
+        # so it is kept. Detecting again re-times and re-ranks in a blink.
+        scan_file = folder_for(project_id) / "scan.json"
+        try:
+            scan = _read(scan_file, None)
+        except Exception:
+            scan = None
+        if not highlights.usable(scan):
+            todo = scanner.windows(data["duration"])
+            parts = jobs.fan(
+                "scan_window", [(project_id, start, span) for start, span in todo],
+                done=lambda count: _set_progress(project_id, count / len(todo)))
+            scan = scanner.assemble(data["duration"], parts)
+            _write(scan_file, scan)
+        events, report = highlights.find(scan, match)
+        rows = []
+        for event in events:
+            row = asdict(event)
+            row["id"] = uuid.uuid4().hex[:8]
+            rows.append(row)
+        if files.REMOTE and files.fetch(source_path(project_id)):
+            _posters(project_id, rows)
+        _write(_events_file(project_id), rows)
+        _write(_coverage_file(project_id), report)
+        _resync_clips(project_id, rows)
+        with LOCK:
+            stamped = load(project_id)
+            stamped["detector"] = _detector()
+            _save_project(stamped)
+        _set_progress(project_id, 1)
+        _set_highlights(project_id, "ready")
+    except Exception as exc:
+        _set_highlights(project_id, "failed", str(exc) or "Could not read the match.")
+
+
+def accept_event(project_id, event_id):
+    for row in load_highlights(project_id):
+        if row.get("id") == event_id:
+            clip = add_clip(
+                project_id, row["start"], row["end"],
+                row.get("caption") or "", row.get("player") or "",
+            )
+            from cricreel.highlights.events import event_key
+            return update_clip(project_id, clip["id"], {
+                "caption_style": "bar", "auto": True, "event_key": event_key(row),
+            })
+    raise KeyError(event_id)
+
+
+def _merge_state(project_id, clips=None):
+    data = _read(_merge_file(project_id), {"clip_ids": [], "merged": False})
+    known = {clip["id"] for clip in (clips or [])}
+    ids = []
+    for clip_id in data.get("clip_ids") or []:
+        if clip_id in known and clip_id not in ids:
+            ids.append(clip_id)
+    return {"clip_ids": ids, "merged": bool(data.get("merged")) and bool(ids)}
+
+
+def _age_hours(data):
+    try:
+        made = datetime.fromisoformat(data.get("created_at") or "")
+    except ValueError:
+        return 0.0
+    return (datetime.now(timezone.utc) - made).total_seconds() / 3600
+
+
+def list_projects():
+    """Every match, newest first. Matches past the keep time are deleted on the way."""
+    found = []
+    for project_id in files.project_ids():
+        try:
+            data = load(project_id)
+        except KeyError:
+            continue
+        if config.RETAIN_HOURS and _age_hours(data) > config.RETAIN_HOURS:
+            files.remove_folder(folder_for(project_id))
+            continue
+        found.append(data)
+    return sorted(found, key=lambda row: row.get("created_at") or "", reverse=True)
+
+
+def _clip_defaults(clip):
+    clip.setdefault("caption_position", "bottom")
+    clip.setdefault("caption_style", "classic")
+    clip.setdefault("effect", "none")
+    clip.setdefault("song", "")
+    clip.setdefault("exported", False)
+    return clip
+
+
+def load(project_id):
+    data = _read(_project_file(project_id), None)
+    if not data:
+        raise KeyError(project_id)
+    data.setdefault("highlights_status", "idle")
+    data.setdefault("highlights_error", "")
+    data.setdefault("highlights_progress", 0)
+    if data["highlights_status"] == "ready" and data.get("detector") != _detector():
+        data["highlights_status"] = "idle"  # found by an older detector: scan again
+    data.setdefault("scorecard", "")
+    data["clips"] = [_clip_defaults(clip) for clip in _read(_clips_file(project_id), [])]
+    merge = _merge_state(project_id, data["clips"])
+    data["merge_ids"] = merge["clip_ids"]
+    data["merged"] = merge["merged"]
+    return data
+
+
+def _save_project(data):
+    clips = data.pop("clips", None)
+    _write(WORKSPACES / data["id"] / "project.json", data)
+    if clips is not None:
+        data["clips"] = clips
+    return data
+
+
+def _blank(project_id, title, source, url=""):
+    folder = WORKSPACES / project_id
+    (folder / "media").mkdir(parents=True, exist_ok=True)
+    (folder / "exports").mkdir(exist_ok=True)
+    data = {
+        "id": project_id,
+        "title": title,
+        "source": source,
+        "url": url,
+        "status": "downloading" if source == "youtube" else "ready",
+        "error": "",
+        "duration": 0,
+        "width": 0,
+        "height": 0,
+        "created_at": _now(),
+        "highlights_status": "idle",
+        "highlights_error": "",
+        "clips": [],
+    }
+    _write(folder / "project.json", {k: v for k, v in data.items() if k != "clips"})
+    _write(folder / "clips.json", [])
+    _write(folder / "merge.json", {"clip_ids": [], "merged": False})
+    return data
+
+
+def _mark_ready(project_id):
+    info = media.probe(source_path(project_id))
+    with LOCK:
+        data = load(project_id)
+        data.update(info)
+        data["status"] = "ready"
+        data["error"] = ""
+        _save_project(data)
+        return load(project_id)
+
+
+def _mark_failed(project_id, error):
+    with LOCK:
+        data = load(project_id)
+        data["status"] = "failed"
+        data["error"] = str(error)
+        _save_project(data)
+
+
+def create_from_url(url):
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("Paste a YouTube link.")
+    project_id = key_for(url)
+    if project_id == "match":
+        project_id = uuid.uuid4().hex[:10]
+    existing = _read(WORKSPACES / project_id / "project.json", None)
+    if existing and (existing.get("status") == "ready"
+                     or (existing.get("status") == "downloading" and _age_hours(existing) < 1)):
+        return load(project_id)
+    data = _blank(project_id, "Match", "youtube", url)
+    jobs.start("download", project_id, url)
+    return data
+
+
+def _download(project_id, url):
+    try:
+        title = media.title_for(url)
+        if title != url:
+            with LOCK:
+                data = load(project_id)
+                data["title"] = title
+                _save_project(data)
+        media.download(url, source_path(project_id))
+        files.publish(source_path(project_id), "video/mp4")
+        _mark_ready(project_id)
+    except Exception as exc:
+        _mark_failed(project_id, exc)
+
+
+def _ingest(project_id):
+    """An uploaded video: measure it and mark it ready."""
+    try:
+        if not files.fetch(source_path(project_id)):
+            raise ValueError("The upload did not arrive.")
+        return _mark_ready(project_id)
+    except Exception as exc:
+        _mark_failed(project_id, exc)
+        raise
+
+
+def create_from_upload(filename, fileobj):
+    project_id = uuid.uuid4().hex[:10]
+    title = Path(filename or "upload.mp4").stem or "Upload"
+    _blank(project_id, title, "upload")
+    dest = source_path(project_id)
+    with dest.open("wb") as out:
+        shutil.copyfileobj(fileobj, out)
+    files.publish(dest, "video/mp4")
+    jobs.call("ingest", project_id)
+    if files.REMOTE:
+        dest.unlink(missing_ok=True)  # the API machine keeps no video
+    return load(project_id)
+
+
+def add_clip(project_id, start, end, caption, person):
+    with LOCK:
+        data = load(project_id)
+        if data["status"] != "ready":
+            raise ValueError("The video is not ready yet.")
+        if end <= start:
+            raise ValueError("The clip has to end after it starts.")
+        if data["duration"] and start >= data["duration"]:
+            raise ValueError("That start is past the end of the video.")
+        clip = {
+            "id": uuid.uuid4().hex[:8],
+            "project_id": project_id,
+            "start": round(float(start), 3),
+            "end": round(float(end), 3),
+            "caption": (caption or "").strip(),
+            "person": (person or "").strip(),
+            "caption_position": "bottom",
+            "caption_style": "classic",
+            "effect": "none",
+            "song": "",
+            "exported": False,
+        }
+        clips = data["clips"]
+        clips.append(clip)
+        _write(_clips_file(project_id), clips)
+        return clip
+
+
+def get_clip(project_id, clip_id):
+    for clip in load(project_id)["clips"]:
+        if clip["id"] == clip_id:
+            return clip
+    raise KeyError(clip_id)
+
+
+def delete_clip(project_id, clip_id):
+    if not SAFE.match(clip_id or ""):
+        raise KeyError(clip_id)
+    with LOCK:
+        data = load(project_id)
+        kept = [clip for clip in data["clips"] if clip["id"] != clip_id]
+        if len(kept) == len(data["clips"]):
+            raise KeyError(clip_id)
+        _write(_clips_file(project_id), kept)
+        merge = _merge_state(project_id, kept)
+        merge["clip_ids"] = [item for item in merge["clip_ids"] if item != clip_id]
+        merge["merged"] = False
+        _write(_merge_file(project_id), merge)
+    exports = folder_for(project_id) / "exports"
+    for name in (f"{clip_id}.mp4", f"{clip_id}.txt", f"{clip_id}.song", f"{clip_id}.caption.png", "merge.mp4"):
+        files.remove(exports / name)
+    return load(project_id)
+
+
+def update_clip(project_id, clip_id, changes):
+    with LOCK:
+        data = load(project_id)
+        found = None
+        for clip in data["clips"]:
+            if clip["id"] == clip_id:
+                found = clip
+                break
+        if not found:
+            raise KeyError(clip_id)
+        before = (found["start"], found["end"])
+        if "start" in changes and changes["start"] is not None:
+            found["start"] = round(float(changes["start"]), 3)
+        if "end" in changes and changes["end"] is not None:
+            found["end"] = round(float(changes["end"]), 3)
+        if "auto" in changes:
+            found["auto"], found["event_key"] = bool(changes["auto"]), changes.get("event_key") or ""
+        elif (found["start"], found["end"]) != before:
+            found["auto"] = False  # re-timed by hand: a later scan leaves it alone
+        if found["end"] <= found["start"]:
+            raise ValueError("The clip has to end after it starts.")
+        if "caption" in changes and changes["caption"] is not None:
+            found["caption"] = str(changes["caption"]).strip()
+        if "person" in changes and changes["person"] is not None:
+            found["person"] = str(changes["person"]).strip()
+        if "caption_position" in changes and changes["caption_position"] is not None:
+            position = str(changes["caption_position"])
+            if position not in POSITIONS:
+                raise ValueError("Caption position is top, center, or bottom.")
+            found["caption_position"] = position
+        if "caption_style" in changes and changes["caption_style"] is not None:
+            style = str(changes["caption_style"])
+            if style not in STYLES:
+                raise ValueError("Caption style is classic, boxed, outline, highlight, or bar.")
+            found["caption_style"] = style
+        if "effect" in changes and changes["effect"] is not None:
+            effect = str(changes["effect"])
+            if effect not in EFFECTS:
+                raise ValueError("Effect is none or fade.")
+            found["effect"] = effect
+        if "song" in changes and changes["song"] is not None:
+            found["song"] = str(changes["song"]).strip()
+        found["exported"] = False
+        _write(_clips_file(project_id), data["clips"])
+        merge = _merge_state(project_id, data["clips"])
+        if clip_id in merge["clip_ids"]:
+            merge["merged"] = False
+            _write(_merge_file(project_id), merge)
+        return found
+
+
+def song_path(project_id, clip_id):
+    return folder_for(project_id) / "exports" / f"{clip_id}.song"
+
+
+def save_song(project_id, clip_id, filename, fileobj):
+    get_clip(project_id, clip_id)
+    dest = song_path(project_id, clip_id)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as out:
+        shutil.copyfileobj(fileobj, out)
+    files.publish(dest)
+    return update_clip(project_id, clip_id, {"song": Path(filename or "song").name})
+
+
+def export_clip(project_id, clip_id):
+    get_clip(project_id, clip_id)
+    jobs.call("export_clip", project_id, clip_id)
+    return get_clip(project_id, clip_id)
+
+
+def _export_clip(project_id, clip_id):
+    clip = get_clip(project_id, clip_id)
+    folder = folder_for(project_id)
+    dest = folder / "exports" / f"{clip_id}.mp4"
+    caption = folder / "exports" / f"{clip_id}.txt"
+    song = song_path(project_id, clip_id)
+    if not files.fetch(source_path(project_id)):
+        raise ValueError("The video is not there any more.")
+    has_song = bool(clip.get("song")) and files.fetch(song)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    media.export_vertical(
+        source_path(project_id), dest, clip["start"], clip["end"],
+        caption=clip.get("caption") or "",
+        caption_position=clip.get("caption_position") or "bottom",
+        caption_style=clip.get("caption_style") or "classic",
+        person=clip.get("person") or "",
+        effect=clip.get("effect") or "none",
+        song=song if has_song else None,
+    )
+    text = clip["caption"] or clip["person"] or "clip"
+    caption.write_text(text + "\n")
+    files.publish(dest, "video/mp4")
+    files.publish(caption, "text/plain")
+    with LOCK:
+        clips = _read(_clips_file(project_id), [])
+        for row in clips:
+            if row["id"] == clip_id:
+                row["exported"] = True
+        _write(_clips_file(project_id), clips)
+    return True
+
+
+def export_path(project_id, clip_id, kind):
+    name = f"{clip_id}.mp4" if kind == "video" else f"{clip_id}.txt"
+    path = folder_for(project_id) / "exports" / name
+    if not files.exists(path):
+        raise KeyError(clip_id)
+    return path
+
+
+def save_merge_order(project_id, clip_ids):
+    with LOCK:
+        data = load(project_id)
+        known = {clip["id"] for clip in data["clips"]}
+        ordered = []
+        for clip_id in clip_ids or []:
+            if clip_id not in known:
+                raise ValueError("Every merge clip has to belong to this project.")
+            if clip_id in ordered:
+                raise ValueError("Each clip can sit in the merge once.")
+            ordered.append(clip_id)
+        current = _merge_state(project_id, data["clips"])
+        merged = current["merged"] and current["clip_ids"] == ordered
+        _write(_merge_file(project_id), {"clip_ids": ordered, "merged": merged})
+    if not merged:
+        files.remove(folder_for(project_id) / "exports" / "merge.mp4")
+    return load(project_id)
+
+
+def merge_path(project_id):
+    path = folder_for(project_id) / "exports" / "merge.mp4"
+    if not files.exists(path):
+        raise KeyError(project_id)
+    return path
+
+
+def export_merge(project_id):
+    if len(load(project_id).get("merge_ids") or []) < 2:
+        raise ValueError("Add at least two clips to merge.")
+    jobs.call("export_merge", project_id)
+    return load(project_id)
+
+
+def _export_merge(project_id):
+    clip_ids = load(project_id).get("merge_ids") or []
+    paths = []
+    for clip_id in clip_ids:
+        clip = get_clip(project_id, clip_id)
+        export_file = folder_for(project_id) / "exports" / f"{clip_id}.mp4"
+        if not clip.get("exported") or not files.fetch(export_file):
+            _export_clip(project_id, clip_id)
+        paths.append(export_file)
+    dest = folder_for(project_id) / "exports" / "merge.mp4"
+    media.merge_vertical(paths, dest)
+    files.publish(dest, "video/mp4")
+    with LOCK:
+        _write(_merge_file(project_id), {"clip_ids": clip_ids, "merged": True})
+    return True
+
+
+# The work that needs the video on disk. api.jobs runs these here or on the worker.
+TASKS = {
+    "download": _download,
+    "ingest": _ingest,
+    "detect": _detect,
+    "scorecard": _save_scorecard,
+    "scan_window": _scan_window,
+    "export_clip": _export_clip,
+    "export_merge": _export_merge,
+}

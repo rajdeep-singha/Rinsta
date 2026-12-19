@@ -1,0 +1,271 @@
+"""Highlight desk: load a video, keep a clip, download a vertical cut."""
+from fastapi import APIRouter, Body, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse
+
+from api import auth, files, store
+from cricreel import config
+from api.schemas import (
+    Clip,
+    Coverage,
+    ClipCreate,
+    ClipUpdate,
+    HighlightEvent,
+    MergeUpdate,
+    Project,
+    ProjectCreateUrl,
+    ScorecardLink,
+)
+
+app = FastAPI(title="Cricreel")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.CORS_ORIGINS,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+# Everything about a match needs a signed-in person when sign-in is on.
+api = APIRouter(dependencies=[Depends(auth.require)])
+
+
+def _send(path, media_type, filename=None, cache=False):
+    """A file to the browser: from disk, or as a link into the bucket."""
+    link = files.link(path, download_name=filename)
+    if link:
+        return RedirectResponse(link, status_code=307)
+    headers = {"Cache-Control": "public, max-age=86400"} if cache else None
+    return FileResponse(path, media_type=media_type, filename=filename, headers=headers)
+
+
+def _project(project_id):
+    try:
+        return store.load(project_id)
+    except KeyError:
+        raise HTTPException(404, "No project with that id.")
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/config")
+def site_config():
+    """What the web needs before anyone has signed in."""
+    return {"sign_in": auth.ENABLED, "google_client_id": config.GOOGLE_CLIENT_ID}
+
+
+@app.post("/api/login/google")
+def login_google(credential: str = Body("", embed=True)):
+    return auth.sign_in(credential.strip())
+
+
+@app.get("/api/me")
+def me(email: str = Depends(auth.require)):
+    return {"email": email, "ticket": auth.make_ticket() if auth.ENABLED else ""}
+
+
+@api.get("/api/projects", response_model=list[Project])
+def list_projects():
+    return store.list_projects()
+
+
+@api.post("/api/projects", response_model=Project)
+def create_from_url(body: ProjectCreateUrl):
+    try:
+        return store.create_from_url(body.url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/api/projects/upload", response_model=Project)
+async def create_from_upload(file: UploadFile = File(...)):
+    try:
+        return store.create_from_upload(file.filename, file.file)
+    except Exception as exc:
+        raise HTTPException(400, str(exc) or "Could not read that file.")
+
+
+@api.get("/api/projects/{project_id}", response_model=Project)
+def get_project(project_id: str):
+    return _project(project_id)
+
+
+@api.get("/api/projects/{project_id}/video")
+def get_video(project_id: str):
+    if _project(project_id)["status"] != "ready":
+        raise HTTPException(404, "The video is not ready yet.")
+    path = store.source_path(project_id)
+    link = files.link(path)
+    if link:
+        return RedirectResponse(link, status_code=307)
+    if not path.exists():
+        raise HTTPException(404, "The video is not ready yet.")
+    return FileResponse(path, media_type="video/mp4", filename="source.mp4")
+
+
+@api.get("/api/projects/{project_id}/frame")
+def get_frame(project_id: str, t: float = 0):
+    _project(project_id)
+    try:
+        path = store.frame_path(project_id, t)
+    except KeyError:
+        raise HTTPException(404, "The video is not ready yet.")
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    return _send(path, "image/jpeg", cache=True)
+
+
+@api.post("/api/projects/{project_id}/clips", response_model=Clip)
+def create_clip(project_id: str, body: ClipCreate):
+    _project(project_id)
+    try:
+        return store.add_clip(project_id, body.start, body.end, body.caption, body.person)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.delete("/api/projects/{project_id}/clips/{clip_id}", response_model=Project)
+def remove_clip(project_id: str, clip_id: str):
+    _project(project_id)
+    try:
+        return store.delete_clip(project_id, clip_id)
+    except KeyError:
+        raise HTTPException(404, "No clip with that id.")
+
+
+@api.patch("/api/projects/{project_id}/clips/{clip_id}", response_model=Clip)
+def patch_clip(project_id: str, clip_id: str, body: ClipUpdate):
+    _project(project_id)
+    try:
+        return store.update_clip(project_id, clip_id, body.model_dump())
+    except KeyError:
+        raise HTTPException(404, "No clip with that id.")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/api/projects/{project_id}/clips/{clip_id}/song", response_model=Clip)
+async def upload_song(project_id: str, clip_id: str, file: UploadFile = File(...)):
+    _project(project_id)
+    try:
+        return store.save_song(project_id, clip_id, file.filename, file.file)
+    except KeyError:
+        raise HTTPException(404, "No clip with that id.")
+    except Exception as exc:
+        raise HTTPException(400, str(exc) or "Could not read that song.")
+
+
+@api.post("/api/projects/{project_id}/clips/{clip_id}/export", response_model=Clip)
+def export_clip(project_id: str, clip_id: str):
+    _project(project_id)
+    try:
+        return store.export_clip(project_id, clip_id)
+    except KeyError:
+        raise HTTPException(404, "No clip with that id.")
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.get("/api/projects/{project_id}/clips/{clip_id}/video")
+def download_clip(project_id: str, clip_id: str):
+    _project(project_id)
+    try:
+        path = store.export_path(project_id, clip_id, "video")
+    except KeyError:
+        raise HTTPException(404, "Export that clip first.")
+    return _send(path, "video/mp4", f"{clip_id}.mp4")
+
+
+@api.get("/api/projects/{project_id}/clips/{clip_id}/caption")
+def download_caption(project_id: str, clip_id: str):
+    _project(project_id)
+    try:
+        path = store.export_path(project_id, clip_id, "caption")
+    except KeyError:
+        raise HTTPException(404, "Export that clip first.")
+    return _send(path, "text/plain", f"{clip_id}.txt")
+
+
+@api.post("/api/projects/{project_id}/highlights", response_model=Project)
+def start_highlights(project_id: str):
+    _project(project_id)
+    try:
+        return store.detect_highlights(project_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.get("/api/projects/{project_id}/highlights", response_model=list[HighlightEvent])
+def get_highlights(project_id: str):
+    _project(project_id)
+    return store.load_highlights(project_id)
+
+
+@api.get("/api/projects/{project_id}/coverage", response_model=list[Coverage])
+def get_coverage(project_id: str):
+    _project(project_id)
+    return store.load_coverage(project_id)
+
+
+@api.post("/api/projects/{project_id}/scorecard", response_model=Project)
+def scorecard_from_link(project_id: str, body: ScorecardLink):
+    _project(project_id)
+    try:
+        return store.save_scorecard(project_id, url=body.url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/api/projects/{project_id}/scorecard/upload", response_model=Project)
+async def scorecard_from_file(project_id: str, file: UploadFile = File(...)):
+    _project(project_id)
+    html = (await file.read()).decode("utf-8", "replace")
+    try:
+        return store.save_scorecard(project_id, html=html)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/api/projects/{project_id}/highlights/{event_id}/accept", response_model=Clip)
+def accept_highlight(project_id: str, event_id: str):
+    _project(project_id)
+    try:
+        return store.accept_event(project_id, event_id)
+    except KeyError:
+        raise HTTPException(404, "No highlight with that id.")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.put("/api/projects/{project_id}/merge", response_model=Project)
+def save_merge(project_id: str, body: MergeUpdate):
+    _project(project_id)
+    try:
+        return store.save_merge_order(project_id, body.clip_ids)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/api/projects/{project_id}/merge/export", response_model=Project)
+def export_merge(project_id: str):
+    _project(project_id)
+    try:
+        return store.export_merge(project_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.get("/api/projects/{project_id}/merge/video")
+def download_merge(project_id: str):
+    _project(project_id)
+    try:
+        path = store.merge_path(project_id)
+    except KeyError:
+        raise HTTPException(404, "Merge those clips first.")
+    return _send(path, "video/mp4", "cricreel-merge.mp4")
+
+
+app.include_router(api)
