@@ -1,0 +1,40 @@
+# The API. It keeps no video: files are in R2 and the slow work runs on Modal.
+services:
+  - type: web
+    name: cricreel-api
+    runtime: python
+    buildCommand: pip install ".[cloud]"
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: STORE
+        value: r2
+      - key: RUNNER
+        value: modal
+      - key: MODAL_APP
+        value: cricreel-worker
+      - key: RETAIN_HOURS
+        value: "24"
+      - key: SECRET
+        generateValue: true
+      # Fill these in on the Render dashboard.
+      - key: CORS_ORIGINS
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: ALLOWED_EMAILS
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: MODAL_TOKEN_ID
+        sync: false
+      - key: MODAL_TOKEN_SECRET
+        sync: false
