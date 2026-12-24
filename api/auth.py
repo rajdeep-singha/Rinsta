@@ -1,4 +1,8 @@
-"""Sign-in: Google says who it is, ALLOWED_EMAILS says who may come in.
+"""Sign-in: Google says who it is, the access list says who may come in.
+
+The access list is config/users.json in the store, kept with manage.py, so a
+person can be added or removed without a restart. ALLOWED_EMAILS is a second,
+fixed list that works even when that file is missing.
 
 With no GOOGLE_CLIENT_ID there is no sign-in at all, which is how it runs on
 one machine. A signed-in browser holds a token and sends it as a bearer. Video
@@ -12,6 +16,7 @@ import time
 
 from fastapi import Header, HTTPException, Request
 
+from api import files
 from cricreel import config
 
 ENABLED = bool(config.GOOGLE_CLIENT_ID)
@@ -20,6 +25,26 @@ TICKET_SECONDS = 12 * 3600
 
 if ENABLED and config.SECRET == "dev":
     raise RuntimeError("Set SECRET to a long random value before turning sign-in on.")
+
+
+USERS_FILE = "users.json"
+USERS_SECONDS = 30
+_users = {"at": 0, "data": {}}
+
+
+def listed():
+    """The emails in the access list, re-read every half minute."""
+    if time.time() - _users["at"] > USERS_SECONDS:
+        try:
+            _users["data"] = files.read_setting(USERS_FILE, {})
+        except Exception as exc:
+            print(f"Could not read the access list: {exc!r}", flush=True)
+        _users["at"] = time.time()
+    return _users["data"]
+
+
+def allowed(email):
+    return bool(email) and (email in config.ALLOWED_EMAILS or email in listed())
 
 
 def _sign(text):
@@ -42,7 +67,7 @@ def read_token(token):
             return None
     except ValueError:
         return None
-    return email if email in config.ALLOWED_EMAILS else None
+    return email if allowed(email) else None
 
 
 def make_ticket(now=None):
@@ -81,6 +106,6 @@ def sign_in(credential):
         time.sleep(1)
         raise HTTPException(403, "Google could not confirm that account. Try again.")
     email = str(info.get("email") or "").strip().lower()
-    if not info.get("email_verified") or email not in config.ALLOWED_EMAILS:
+    if not info.get("email_verified") or not allowed(email):
         raise HTTPException(403, "That account has not been given access.")
     return {"token": make_token(email), "ticket": make_ticket(), "email": email, "name": info.get("name") or ""}

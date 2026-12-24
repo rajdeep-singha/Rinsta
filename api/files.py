@@ -64,6 +64,29 @@ def write_json(path, data):
     _s3().put_object(Bucket=config.R2_BUCKET, Key=_key(path), Body=text.encode(), ContentType="application/json")
 
 
+def _setting(name):
+    return WORKSPACES / "config" / name
+
+
+def read_setting(name, default):
+    """A small JSON file that belongs to the site, not to one match: config/<name> in the bucket."""
+    if not REMOTE:
+        return read_json(_setting(name), default)
+    try:
+        return json.loads(_s3().get_object(Bucket=config.R2_BUCKET, Key=f"config/{name}")["Body"].read())
+    except Exception as exc:
+        if _missing(exc):
+            return default
+        raise
+
+
+def write_setting(name, data):
+    if not REMOTE:
+        return write_json(_setting(name), data)
+    _s3().put_object(Bucket=config.R2_BUCKET, Key=f"config/{name}",
+                     Body=(json.dumps(data, indent=2) + "\n").encode(), ContentType="application/json")
+
+
 def exists(path):
     path = Path(path)
     if not REMOTE:

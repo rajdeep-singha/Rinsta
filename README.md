@@ -55,11 +55,11 @@ Three pieces, the same shape as the clipping app: the API on Render, the slow wo
 1. **R2.** Make a bucket for cricreel and an access key that can read and write it. Add a lifecycle rule that deletes objects after 2 days, as a backstop to the app's own 1-day cleanup.
 2. **Modal.** Make a secret named `cricreel` holding `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` and `YT_COOKIES_B64` (a Netscape YouTube cookies file, base64 encoded). Then `modal deploy modal_app.py`.
 3. **Google.** Make an OAuth client id of type Web application. Put the Vercel address under Authorised JavaScript origins.
-4. **Render.** New Blueprint from this repo; it reads `render.yaml`. Fill in `CORS_ORIGINS` (the Vercel address), `GOOGLE_CLIENT_ID`, `ALLOWED_EMAILS` (comma separated), the four R2 values, and `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET`.
+4. **Render.** New Blueprint from this repo; it reads `render.yaml`. Fill in `CORS_ORIGINS` (the Vercel address), `GOOGLE_CLIENT_ID`, `ALLOWED_EMAILS` (optional, comma separated), the four R2 values, and `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET`.
 5. **Vercel.** Import the repo with root directory `web`, and set `VITE_API_URL` to the Render address.
 6. **Check.** Sign in, paste a match link, and see the scorecard counts fill in on the match page.
 
-Who can sign in is `ALLOWED_EMAILS` on Render: change it there and the service restarts with the new list. How long matches are kept is `RETAIN_HOURS`.
+Who can sign in is a list in the bucket, `config/users.json`, kept from this machine: `STORE=r2 uv run python manage.py adduser someone@gmail.com "Their Name"` (also `users` and `removeuser`). The site picks a change up within half a minute. `ALLOWED_EMAILS` on Render is an optional second list that works even if that file is missing. The bucket's lifecycle rule must be limited to the `workspaces/` prefix, or it deletes the list. How long matches are kept is `RETAIN_HOURS`.
 
 The switches are `STORE` (local or r2), `RUNNER` (local or modal) and `CRICREEL_READER` (vision on a Mac, rapid anywhere). Left alone, everything runs on one machine as before.
 

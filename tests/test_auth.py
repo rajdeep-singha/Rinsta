@@ -19,6 +19,7 @@ def on(monkeypatch):
     monkeypatch.setattr(auth, "ENABLED", True)
     monkeypatch.setattr(config, "SECRET", "a long test secret")
     monkeypatch.setattr(config, "ALLOWED_EMAILS", {"captain@example.com"})
+    monkeypatch.setattr(auth, "_users", {"at": time.time() + 3600, "data": {}})
 
 
 def test_with_sign_in_off_everything_is_open():
@@ -53,3 +54,22 @@ def test_a_ticket_opens_reads_only(on):
         auth.require(Req("POST", ticket), "")
     with pytest.raises(HTTPException):
         auth.require(Req("GET", auth.make_ticket(now=time.time() - auth.TICKET_SECONDS - 5)), "")
+
+
+def test_the_access_list_lets_people_in_and_out_without_a_restart(on, monkeypatch, tmp_path):
+    from api import files
+    monkeypatch.setattr(files, "WORKSPACES", tmp_path)
+    monkeypatch.setattr(config, "ALLOWED_EMAILS", set())
+    monkeypatch.setattr(auth, "_users", {"at": 0, "data": {}})
+    token = auth.make_token("bowler@example.com")
+    with pytest.raises(HTTPException):
+        auth.require(Req("POST"), f"Bearer {token}")
+
+    files.write_setting(auth.USERS_FILE, {"bowler@example.com": {"name": "Bowler"}})
+    auth._users["at"] = 0
+    assert auth.require(Req("POST"), f"Bearer {token}") == "bowler@example.com"
+
+    files.write_setting(auth.USERS_FILE, {})
+    auth._users["at"] = 0
+    with pytest.raises(HTTPException):
+        auth.require(Req("POST"), f"Bearer {token}")
