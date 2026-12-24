@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { PageHeader, Panel } from "../ui";
 
 type Google = {
   accounts: {
@@ -35,7 +34,14 @@ export default function SignIn({
     const draw = () => {
       if (!window.google || !slot.current) return;
       window.google.accounts.id.initialize({ client_id: clientId, callback: (res) => onCredential(res.credential) });
-      window.google.accounts.id.renderButton(slot.current, { theme: "outline", size: "large", shape: "pill", width: 280 });
+      window.google.accounts.id.renderButton(slot.current, {
+        theme: document.documentElement.classList.contains("dark") ? "filled_black" : "outline",
+        size: "large",
+        shape: "pill",
+        text: "continue_with",
+        logo_alignment: "center",
+        width: 300,
+      });
     };
     if (window.google) return draw();
     let tag = document.querySelector<HTMLScriptElement>(`script[src="${SCRIPT}"]`);
@@ -55,18 +61,25 @@ export default function SignIn({
   }, [clientId, onCredential]);
 
   return (
-    <>
-      <PageHeader title="Sign in" description="Cricreel is open to the team only. Use the Google account that was given access." />
-      <Panel>
-        {error ? <p className="note err" role="alert" style={{ marginBottom: 16 }}>{error}</p> : null}
+    <div className="signin">
+      <section className="signin-card">
+        <i className="signin-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M8.5 6.8v10.4c0 .8.9 1.3 1.6.9l8.2-5.2c.6-.4.6-1.4 0-1.8L10.1 5.9c-.7-.4-1.6.1-1.6.9z" />
+          </svg>
+        </i>
+        <h1>Sign in to Cricreel</h1>
+        <p>Every out, six and four from a match, checked against the scorecard and cut into a reel.</p>
+        {error ? <p className="note err" role="alert">{error}</p> : null}
         {failed ? (
           <p className="note err" role="alert">
             Google sign-in could not load. If the browser blocks Google sign-in buttons, allow them for this site and reload.
           </p>
         ) : !clientId ? null : (
-          <div ref={slot} />
+          <div className="signin-google" ref={slot} />
         )}
-      </Panel>
-    </>
+        <small>Open to the team only. Use the Google account that was given access.</small>
+      </section>
+    </div>
   );
 }

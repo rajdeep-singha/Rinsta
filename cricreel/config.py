@@ -5,6 +5,7 @@ Nothing that changes between machines is written in the code. Copy
 always wins over the file, which is how a server sets these.
 """
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,14 +40,16 @@ def _path(name, default):
 # Where match folders live: the video, the scan, the clips.
 WORKSPACES = _path("CRICREEL_WORKSPACES", ROOT / "workspaces")
 # Web addresses allowed to call the API, comma separated.
-CORS_ORIGINS = [item.strip().rstrip("/") for item in _get(
-    "CORS_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173").split(",") if item.strip()]
+CORS_ORIGINS = [item.strip("\"' ").rstrip("/") for item in re.split(r"[,;\s]+", _get(
+    "CORS_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173")) if item.strip("\"' ")]
 # Which score bar reader to use. See cricreel/overlay/reader.py.
 READER = _get("CRICREEL_READER", "vision")
 # A Netscape cookies file for yt-dlp. YouTube asks for one from server addresses.
 YT_COOKIES = _get("YT_COOKIES")
 # A residential proxy for yt-dlp, as http://user:pass@host:port. Does not expire like cookies.
 YT_PROXY = _get("YT_PROXY")
+# The tallest picture to download. 720 is sharp enough for a reel; 480 is about half the data.
+YT_MAX_HEIGHT = int(_get("YT_MAX_HEIGHT", "720") or 720)
 # Extra folders to look in for ffmpeg, yt-dlp and swiftc, colon separated.
 TOOL_PATH = _get("CRICREEL_TOOL_PATH", "/opt/homebrew/bin:/usr/local/bin")
 # The Cursor agent, for ranking and caption wording. Not used until a key is set.

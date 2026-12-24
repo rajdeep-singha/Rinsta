@@ -3,7 +3,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from cricreel.run import run, ytdlp
+from cricreel import config
+from cricreel.run import can_retry_with_proxy, run, ytdlp
 from cricreel.video import MediaError, probe  # noqa: F401
 
 FONTS = {
@@ -52,25 +53,22 @@ def title_for(url):
 
 
 def download(url, dest):
+    """The whole match, once. Tries the cheap way first: see cricreel.run.ytdlp."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    proc = run(
-        ytdlp("-f", "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720]/b",
-         "--merge-output-format", "mp4",
-         "-o", str(dest), url),
-        capture_output=True, text=True, timeout=3600,
-    )
-    if proc.returncode != 0 or not dest.exists():
-        proc = run(
-            ytdlp("-f", "bv*[height<=720]+ba/b",
-             "--merge-output-format", "mp4",
-             "-o", str(dest), url),
-            capture_output=True, text=True, timeout=3600,
-        )
-    if proc.returncode != 0 or not dest.exists():
-        tail = [line for line in (proc.stderr or "").splitlines() if line.strip()]
-        raise MediaError(tail[-1] if tail else "Could not download that video.")
-    return dest
+    tall = config.YT_MAX_HEIGHT
+    formats = (f"bv*[height<={tall}][vcodec^=avc1]+ba/b[height<={tall}]/b", f"bv*[height<={tall}]+ba/b")
+    proc = None
+    for proxy in ((None, True) if can_retry_with_proxy() else (None,)):
+        for fmt in formats:
+            proc = run(
+                ytdlp("-f", fmt, "--merge-output-format", "mp4", "-o", str(dest), url, proxy=proxy),
+                capture_output=True, text=True, timeout=3600,
+            )
+            if proc.returncode == 0 and dest.exists():
+                return dest
+    tail = [line for line in (proc.stderr or "").splitlines() if line.strip()]
+    raise MediaError(tail[-1] if tail else "Could not download that video.")
 
 
 def frame(src, dest, t, width=640):

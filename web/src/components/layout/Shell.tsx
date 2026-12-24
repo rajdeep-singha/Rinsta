@@ -18,10 +18,12 @@ export default function Shell() {
           <Link to="/" aria-label="Cricreel home">
             <Logo />
           </Link>
-          <nav className="tabs">
-            <NavLink to="/app" end>New match</NavLink>
-            <NavLink to="/app/matches" className={inMatches ? "active" : undefined}>Matches</NavLink>
-          </nav>
+          {gate.state === "in" ? (
+            <nav className="tabs">
+              <NavLink to="/app" end>New match</NavLink>
+              <NavLink to="/app/matches" className={inMatches ? "active" : undefined}>Matches</NavLink>
+            </nav>
+          ) : null}
           <div className="shell-tools">
             {gate.state === "in" && gate.email ? (
               <button type="button" className="link" onClick={gate.signOut} title={gate.email}>Sign out</button>
