@@ -1,0 +1,77 @@
+# cricreel
+
+Highlight desk for Instagram clips. Load a match or a podcast, mark the moment, download a vertical cut and the caption.
+
+The files it downloads go in `workspaces/` and stay out of git.
+
+## Settings
+
+```bash
+cp .env.example .env
+cp web/.env.example web/.env
+```
+
+Every setting has a default, so both files can stay as they are on a Mac. On a server, set the same names as real environment variables.
+
+## Desk
+
+```bash
+uv sync
+cd web && npm install && cd ..
+uv run uvicorn api.main:app --reload --port 8000
+cd web && npm run dev
+```
+
+Open http://127.0.0.1:5173
+
+## How highlights are found
+
+1. `highlights/scan.py` reads the score bar on every second of the match.
+2. `highlights/timeline.py` turns the readings into score states, innings by innings.
+3. `highlights/events.py` takes each wicket from the CricHeroes fall of wickets and each four and six from a batter's own figures, then checks the counts against the card.
+4. `highlights/score.py` ranks them S, A and B.
+
+The desk shows how much of the card was found. A clip marked "time approximate" is one the bar skipped past.
+
+## Engine
+
+```bash
+uv run cricreel scorecard "https://www.youtube.com/watch?v=leXem9Cfuhc"
+uv run cricreel highlights "https://www.youtube.com/watch?v=leXem9Cfuhc"
+uv run cricreel bar frame.jpg
+uv run cricreel lag "https://www.youtube.com/watch?v=leXem9Cfuhc" --start 1:39:30 --end 1:41:00
+uv run pytest
+```
+
+`scorecard` writes `workspaces/<id>/match.json`.
+`highlights` scans the match and prints every out, six and four with the scorecard check.
+`bar` prints the score, the overs, both batters and the bowler from a frame.
+`lag` downloads that stretch of the match and reports when the score bar changes.
+
+## Deploying
+
+Three pieces, the same shape as the clipping app: the API on Render, the slow work on Modal, files in a Cloudflare R2 bucket, the web on Vercel. Nothing is kept on the API machine.
+
+1. **R2.** Make a bucket for cricreel and an access key that can read and write it. Add a lifecycle rule that deletes objects after 2 days, as a backstop to the app's own 1-day cleanup.
+2. **Modal.** Make a secret named `cricreel` holding `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` and `YT_COOKIES_B64` (a Netscape YouTube cookies file, base64 encoded). Then `modal deploy modal_app.py`.
+3. **Google.** Make an OAuth client id of type Web application. Put the Vercel address under Authorised JavaScript origins.
+4. **Render.** New Blueprint from this repo; it reads `render.yaml`. Fill in `CORS_ORIGINS` (the Vercel address), `GOOGLE_CLIENT_ID`, `ALLOWED_EMAILS` (comma separated), the four R2 values, and `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET`.
+5. **Vercel.** Import the repo with root directory `web`, and set `VITE_API_URL` to the Render address.
+6. **Check.** Sign in, paste a match link, and see the scorecard counts fill in on the match page.
+
+Who can sign in is `ALLOWED_EMAILS` on Render: change it there and the service restarts with the new list. How long matches are kept is `RETAIN_HOURS`.
+
+The switches are `STORE` (local or r2), `RUNNER` (local or modal) and `CRICREEL_READER` (vision on a Mac, rapid anywhere). Left alone, everything runs on one machine as before.
+
+## Web layout
+
+`/` is the landing page: a WebGL strip of sample reels behind a glass rim. `/app` is the working app, in the same shape and colours as the clipping app: New match, Matches, a match page where you tick moments and build the reel, and the clip desk for hand edits.
+
+```
+web/src/api            calls to the backend, one file per area
+web/src/hooks          useMatch (a match and its reel), useDesk (the clip desk), useSession, useTheme
+web/src/components     ui/ (panel, field, badge), layout/Shell, lab/ (landing chrome), the desks
+web/src/lib/gallery    the landing strip: engine and shaders
+web/src/pages          Landing, NewMatch, Matches, MatchPage, Desk
+web/src/styles         index.css (tokens and desk), app.css (app pages), lab.css (landing)
+```
