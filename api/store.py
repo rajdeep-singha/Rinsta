@@ -349,7 +349,7 @@ def _save_project(data):
     return data
 
 
-def _blank(project_id, title, source, url=""):
+def _blank(project_id, title, source, url="", user="", user_name=""):
     folder = WORKSPACES / project_id
     (folder / "media").mkdir(parents=True, exist_ok=True)
     (folder / "exports").mkdir(exist_ok=True)
@@ -364,6 +364,9 @@ def _blank(project_id, title, source, url=""):
         "width": 0,
         "height": 0,
         "created_at": _now(),
+        # Who opened it. The first person is shown to admins; everyone who opened it sees it in their list.
+        "users": [user] if user else [],
+        "user_name": user_name,
         "highlights_status": "idle",
         "highlights_error": "",
         "clips": [],
@@ -393,7 +396,18 @@ def _mark_failed(project_id, error):
         _save_project(data)
 
 
-def create_from_url(url):
+def _join(project_id, user):
+    """Put this person on a match someone else already opened, so it shows in their list too."""
+    if not user:
+        return
+    with LOCK:
+        data = load(project_id)
+        if user not in data.get("users", []):
+            data["users"] = [*data.get("users", []), user]
+            _save_project(data)
+
+
+def create_from_url(url, user="", user_name=""):
     url = (url or "").strip()
     if not url:
         raise ValueError("Paste a YouTube link.")
@@ -403,8 +417,9 @@ def create_from_url(url):
     existing = _read(WORKSPACES / project_id / "project.json", None)
     if existing and (existing.get("status") == "ready"
                      or (existing.get("status") == "downloading" and _age_hours(existing) < 1)):
+        _join(project_id, user)
         return load(project_id)
-    data = _blank(project_id, "Match", "youtube", url)
+    data = _blank(project_id, "Match", "youtube", url, user, user_name)
     jobs.start("download", project_id, url)
     return data
 
@@ -435,10 +450,10 @@ def _ingest(project_id):
         raise
 
 
-def create_from_upload(filename, fileobj):
+def create_from_upload(filename, fileobj, user="", user_name=""):
     project_id = uuid.uuid4().hex[:10]
     title = Path(filename or "upload.mp4").stem or "Upload"
-    _blank(project_id, title, "upload")
+    _blank(project_id, title, "upload", "", user, user_name)
     dest = source_path(project_id)
     with dest.open("wb") as out:
         shutil.copyfileobj(fileobj, out)

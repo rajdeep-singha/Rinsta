@@ -59,9 +59,11 @@ export default function SignIn({
       <PageHeader title="Sign in" description="Cricreel is open to the team only. Use the Google account that was given access." />
       <Panel>
         {error ? <p className="note err" role="alert" style={{ marginBottom: 16 }}>{error}</p> : null}
-        {failed || !clientId ? (
-          <p className="note err" role="alert">Google sign-in could not load. Check your connection and reload.</p>
-        ) : (
+        {failed ? (
+          <p className="note err" role="alert">
+            Google sign-in could not load. If the browser blocks Google sign-in buttons, allow them for this site and reload.
+          </p>
+        ) : !clientId ? null : (
           <div ref={slot} />
         )}
       </Panel>

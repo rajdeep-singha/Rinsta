@@ -1,7 +1,8 @@
 """Sign-in: Google says who it is, the access list says who may come in.
 
 The access list is config/users.json in the store, kept with manage.py, so a
-person can be added or removed without a restart. ALLOWED_EMAILS is a second,
+person can be added or removed without a restart. An admin sees every match;
+everyone else sees the ones they opened. ALLOWED_EMAILS is a second,
 fixed list that works even when that file is missing.
 
 With no GOOGLE_CLIENT_ID there is no sign-in at all, which is how it runs on
@@ -45,6 +46,15 @@ def listed():
 
 def allowed(email):
     return bool(email) and (email in config.ALLOWED_EMAILS or email in listed())
+
+
+def is_admin(email):
+    """An admin sees every match, not only their own. Every ALLOWED_EMAILS address is one."""
+    return bool(email) and (email in config.ALLOWED_EMAILS or bool(listed().get(email, {}).get("admin")))
+
+
+def name_of(email):
+    return listed().get(email, {}).get("name") or email
 
 
 def _sign(text):
@@ -108,4 +118,5 @@ def sign_in(credential):
     email = str(info.get("email") or "").strip().lower()
     if not info.get("email_verified") or not allowed(email):
         raise HTTPException(403, "That account has not been given access.")
-    return {"token": make_token(email), "ticket": make_ticket(), "email": email, "name": info.get("name") or ""}
+    return {"token": make_token(email), "ticket": make_ticket(), "email": email, "name": info.get("name") or "",
+            "admin": is_admin(email)}

@@ -38,6 +38,7 @@ export type Project = {
   highlights_status: HighlightsStatus;
   highlights_error: string;
   highlights_progress: number;
+  user_name: string;
   scorecard: string;
 };
 

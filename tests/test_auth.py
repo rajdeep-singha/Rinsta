@@ -73,3 +73,16 @@ def test_the_access_list_lets_people_in_and_out_without_a_restart(on, monkeypatc
     auth._users["at"] = 0
     with pytest.raises(HTTPException):
         auth.require(Req("POST"), f"Bearer {token}")
+
+
+def test_an_admin_is_marked_in_the_list_or_named_on_the_server(on, monkeypatch, tmp_path):
+    from api import files
+    monkeypatch.setattr(files, "WORKSPACES", tmp_path)
+    monkeypatch.setattr(auth, "_users", {"at": 0, "data": {}})
+    files.write_setting(auth.USERS_FILE, {"owner@example.com": {"name": "Owner", "admin": True},
+                                          "bowler@example.com": {"name": "Bowler", "admin": False}})
+    assert auth.is_admin("owner@example.com")
+    assert auth.is_admin("captain@example.com")
+    assert not auth.is_admin("bowler@example.com")
+    assert not auth.is_admin("stranger@example.com")
+    assert auth.name_of("bowler@example.com") == "Bowler"

@@ -9,6 +9,7 @@ export function useSession() {
   const [state, setState] = useState<State>("checking");
   const [clientId, setClientId] = useState("");
   const [email, setEmail] = useState("");
+  const [admin, setAdmin] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -25,11 +26,16 @@ export function useSession() {
         session.setTicket(who.ticket);
         if (live) {
           setEmail(who.email);
+          setAdmin(who.admin);
           setState("in");
         }
       } catch (err) {
         if (!live) return;
-        if (session.token()) setError(err instanceof Error ? err.message : "Could not reach the server.");
+        setError(
+          session.token() && err instanceof Error
+            ? err.message
+            : "Could not reach the server. It may be waking up: wait a minute and reload.",
+        );
         setState((now) => (now === "checking" ? "out" : now));
       }
     })();
@@ -43,6 +49,7 @@ export function useSession() {
     try {
       const row = await api.signInWithGoogle(credential);
       setEmail(row.email);
+      setAdmin(row.admin);
       setState("in");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in.");
@@ -52,8 +59,9 @@ export function useSession() {
   const signOut = useCallback(() => {
     session.clear();
     setEmail("");
+    setAdmin(false);
     setState("out");
   }, []);
 
-  return { state, clientId, email, error, signIn, signOut };
+  return { state, clientId, email, admin, error, signIn, signOut };
 }

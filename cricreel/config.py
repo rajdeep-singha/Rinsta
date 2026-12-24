@@ -39,7 +39,7 @@ def _path(name, default):
 # Where match folders live: the video, the scan, the clips.
 WORKSPACES = _path("CRICREEL_WORKSPACES", ROOT / "workspaces")
 # Web addresses allowed to call the API, comma separated.
-CORS_ORIGINS = [item.strip() for item in _get(
+CORS_ORIGINS = [item.strip().rstrip("/") for item in _get(
     "CORS_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173").split(",") if item.strip()]
 # Which score bar reader to use. See cricreel/overlay/reader.py.
 READER = _get("CRICREEL_READER", "vision")

@@ -5,7 +5,7 @@ import { Logo, Spinner } from "../ui";
 import SignIn from "./SignIn";
 import "../../styles/app.css";
 
-/** The header every app page shares: logo, the two tabs, and the theme switch. */
+/** The header every app page shares: logo, the tabs, and the theme switch. */
 export default function Shell() {
   const { pathname } = useLocation();
   const { dark, toggle } = useTheme();
@@ -44,7 +44,7 @@ export default function Shell() {
         ) : gate.state === "out" ? (
           <SignIn clientId={gate.clientId} error={gate.error} onCredential={gate.signIn} />
         ) : (
-          <Outlet />
+          <Outlet context={{ email: gate.email, admin: gate.admin }} />
         )}
       </main>
     </div>

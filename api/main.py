@@ -62,26 +62,30 @@ def login_google(credential: str = Body("", embed=True)):
 
 @app.get("/api/me")
 def me(email: str = Depends(auth.require)):
-    return {"email": email, "ticket": auth.make_ticket() if auth.ENABLED else ""}
+    return {"email": email, "ticket": auth.make_ticket() if auth.ENABLED else "", "admin": auth.is_admin(email)}
 
 
 @api.get("/api/projects", response_model=list[Project])
-def list_projects():
-    return store.list_projects()
+def list_projects(email: str = Depends(auth.require)):
+    """An admin gets every match. Everyone else gets the ones they opened."""
+    rows = store.list_projects()
+    if not email or auth.is_admin(email):
+        return rows
+    return [row for row in rows if email in row.get("users", [])]
 
 
 @api.post("/api/projects", response_model=Project)
-def create_from_url(body: ProjectCreateUrl):
+def create_from_url(body: ProjectCreateUrl, email: str = Depends(auth.require)):
     try:
-        return store.create_from_url(body.url)
+        return store.create_from_url(body.url, email, auth.name_of(email) if email else "")
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
 
 @api.post("/api/projects/upload", response_model=Project)
-async def create_from_upload(file: UploadFile = File(...)):
+async def create_from_upload(file: UploadFile = File(...), email: str = Depends(auth.require)):
     try:
-        return store.create_from_upload(file.filename, file.file)
+        return store.create_from_upload(file.filename, file.file, email, auth.name_of(email) if email else "")
     except Exception as exc:
         raise HTTPException(400, str(exc) or "Could not read that file.")
 
