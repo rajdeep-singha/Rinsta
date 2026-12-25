@@ -1,4 +1,6 @@
 """Download, probe, and cut a vertical clip."""
+import subprocess
+import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -52,23 +54,36 @@ def title_for(url):
     return title[0] if proc.returncode == 0 and title else url
 
 
+DOWNLOAD_SECONDS = 100 * 60
+
+
 def download(url, dest):
     """The whole match, once. Tries the cheap way first: see cricreel.run.ytdlp."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tall = config.YT_MAX_HEIGHT
     formats = (f"bv*[height<={tall}][vcodec^=avc1]+ba/b[height<={tall}]/b", f"bv*[height<={tall}]+ba/b")
-    proc = None
+    # A long match is thousands of pieces. Eight at a time is several times quicker than one.
+    speed = ("--concurrent-fragments", "8", "--retries", "5", "--fragment-retries", "10")
+    stop = time.monotonic() + DOWNLOAD_SECONDS
+    said = ""
     for proxy in ((None, True) if can_retry_with_proxy() else (None,)):
         for fmt in formats:
-            proc = run(
-                ytdlp("-f", fmt, "--merge-output-format", "mp4", "-o", str(dest), url, proxy=proxy),
-                capture_output=True, text=True, timeout=3600,
-            )
+            left = stop - time.monotonic()
+            if left < 60:
+                raise MediaError("The download took too long. Open the link again to carry on.")
+            try:
+                proc = run(
+                    ytdlp(*speed, "-f", fmt, "--merge-output-format", "mp4", "-o", str(dest), url, proxy=proxy),
+                    capture_output=True, text=True, timeout=left,
+                )
+            except subprocess.TimeoutExpired:
+                raise MediaError("The download took too long. Open the link again to carry on.")
             if proc.returncode == 0 and dest.exists():
                 return dest
-    tail = [line for line in (proc.stderr or "").splitlines() if line.strip()]
-    raise MediaError(tail[-1] if tail else "Could not download that video.")
+            tail = [line for line in (proc.stderr or "").splitlines() if line.strip()]
+            said = tail[-1] if tail else said
+    raise MediaError(said or "Could not download that video.")
 
 
 def frame(src, dest, t, width=640):

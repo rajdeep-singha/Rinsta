@@ -292,6 +292,10 @@ def _merge_state(project_id, clips=None):
     return {"clip_ids": ids, "merged": bool(data.get("merged")) and bool(ids)}
 
 
+# A download that has not finished in this long was stopped: the worker's own limit is two hours.
+DOWNLOAD_HOURS = 2.1
+
+
 def _age_hours(data):
     try:
         made = datetime.fromisoformat(data.get("created_at") or "")
@@ -328,6 +332,10 @@ def load(project_id):
     data = _read(_project_file(project_id), None)
     if not data:
         raise KeyError(project_id)
+    if data.get("status") == "downloading" and _age_hours(data) > DOWNLOAD_HOURS:
+        # The worker was stopped before it could say so. Without this the page waits for ever.
+        data["status"] = "failed"
+        data["error"] = "The download did not finish. Open the link again from New match to retry."
     data.setdefault("highlights_status", "idle")
     data.setdefault("highlights_error", "")
     data.setdefault("highlights_progress", 0)
@@ -416,7 +424,7 @@ def create_from_url(url, user="", user_name=""):
         project_id = uuid.uuid4().hex[:10]
     existing = _read(WORKSPACES / project_id / "project.json", None)
     if existing and (existing.get("status") == "ready"
-                     or (existing.get("status") == "downloading" and _age_hours(existing) < 1)):
+                     or (existing.get("status") == "downloading" and _age_hours(existing) < DOWNLOAD_HOURS)):
         _join(project_id, user)
         return load(project_id)
     data = _blank(project_id, "Match", "youtube", url, user, user_name)

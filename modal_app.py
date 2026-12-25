@@ -43,7 +43,7 @@ image = (
 app = modal.App("cricreel-worker", image=image)
 
 
-@app.function(cpu=4.0, memory=6144, timeout=3600, max_containers=30,
+@app.function(cpu=4.0, memory=6144, timeout=7200, max_containers=30,
               secrets=[modal.Secret.from_name("cricreel")])
 def run(name: str, args: list):
     from api import store
