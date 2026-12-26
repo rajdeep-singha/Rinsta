@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import * as api from "../api";
+import SharePanel from "../components/SharePanel";
 import { Field, PageHeader, Panel, Progress, Spinner } from "../components/ui";
 import { useMatch } from "../hooks/useMatch";
 import { isBad, STAGE_LABEL, stageOf } from "../lib/status";
@@ -289,6 +290,10 @@ export default function MatchPage() {
           <p>Vertical, with each moment's caption burned in. It has downloaded; this is a preview.</p>
           <video className="reel-out" style={{ marginTop: 16 }} src={api.mergeVideoUrl(id, match.reelStamp)} controls playsInline />
         </Panel>
+      ) : null}
+
+      {project.status === "ready" && (project.share || project.merged) ? (
+        <SharePanel project={project} busy={match.busy} onPublish={match.publish} onUnpublish={match.unpublish} />
       ) : null}
     </>
   );

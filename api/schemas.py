@@ -94,3 +94,4 @@ class Project(BaseModel):
     highlights_progress: float = 0
     scorecard: str = ""
     user_name: str = ""
+    share: str = ""

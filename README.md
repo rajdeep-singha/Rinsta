@@ -59,7 +59,31 @@ Three pieces, the same shape as the clipping app: the API on Render, the slow wo
 5. **Vercel.** Import the repo with root directory `web`, and set `VITE_API_URL` to the Render address.
 6. **Check.** Sign in, paste a match link, and see the scorecard counts fill in on the match page.
 
-Who can sign in is a list in the bucket, `config/users.json`, kept from this machine: `STORE=r2 uv run python manage.py adduser "Their Name" --email someone@gmail.com` (add `--admin` for an admin; also `users` and `removeuser`). An admin sees every match and who opened it; everyone else sees only the matches they opened. The site picks a change up within half a minute. `ALLOWED_EMAILS` on Render is an optional second list that works even if that file is missing. The bucket's lifecycle rule must be limited to the `workspaces/` prefix, or it deletes the list. How long matches are kept is `RETAIN_HOURS`.
+### Who can sign in
+
+Run these from this machine. `STORE=r2` makes them change the live site; without it they only change the local list.
+
+```bash
+# Give a normal user access
+STORE=r2 uv run python manage.py adduser "Their Name" --email someone@gmail.com
+
+# Give an admin access
+STORE=r2 uv run python manage.py adduser "Their Name" --email someone@gmail.com --admin
+
+# See who has access
+STORE=r2 uv run python manage.py users
+
+# Take access away
+STORE=r2 uv run python manage.py removeuser someone@gmail.com
+```
+
+- An admin sees every match and who opened it. Everyone else sees only the matches they opened.
+- The site picks a change up within half a minute.
+- The list is `config/users.json` in the bucket. The bucket's lifecycle rule must be limited to the `workspaces/` prefix, or it deletes the list.
+- `ALLOWED_EMAILS` on Render is an optional second list that works even if that file is missing.
+- How long matches are kept is `RETAIN_HOURS`.
+
+**Public pages.** A match with a built reel has a "Make public" button. It copies the reel and its clips to `public/<random id>/` in the bucket and gives a link, `/watch/<random id>`, that anyone can open without signing in. Only the reel and clips are reachable from it. The copy outlives the match's own 24 hours and is removed with "Make private" on the match, or "Take down" under Matches. The bucket's lifecycle rule must be limited to the `workspaces/` prefix, or it deletes public pages too.
 
 The switches are `STORE` (local or r2), `RUNNER` (local or modal) and `CRICREEL_READER` (vision on a Mac, rapid anywhere). Left alone, everything runs on one machine as before.
 

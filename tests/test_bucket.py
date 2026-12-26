@@ -41,6 +41,11 @@ class Bucket:
             raise Missing()
         open(path, "wb").write(self.rows[key])
 
+    def copy_object(self, Bucket, Key, CopySource):
+        if CopySource["Key"] not in self.rows:
+            raise Missing()
+        self.rows[Key] = self.rows[CopySource["Key"]]
+
     def delete_object(self, Bucket, Key):
         self.rows.pop(Key, None)
 
@@ -120,3 +125,52 @@ def test_a_match_past_its_keep_time_is_deleted(bucket, tmp_path, monkeypatch):
     monkeypatch.setattr(store.config, "RETAIN_HOURS", 24.0)
     assert [row["id"] for row in store.list_projects()] == ["newmatch"]
     assert not [key for key in bucket.rows if key.startswith("workspaces/oldmatch/")]
+
+
+def test_a_public_page_outlives_its_match_and_goes_when_made_private(bucket, tmp_path, monkeypatch):
+    video = _sample(tmp_path.parent / "public.mp4")
+    with video.open("rb") as handle:
+        pid = store.create_from_upload("public.mp4", handle, "owner@example.com", "Owner")["id"]
+    with pytest.raises(ValueError):
+        store.publish_match(pid)  # nothing to show yet
+
+    one = store.add_clip(pid, 0.2, 1.4, "First", "")
+    two = store.add_clip(pid, 1.6, 3.0, "Second", "")
+    store.save_merge_order(pid, [two["id"], one["id"]])
+    store.export_merge(pid)
+    share_id = store.publish_match(pid, "owner@example.com", "Owner")["share"]
+    page = main.public_page(share_id)
+    assert page["reel"] and [clip["id"] for clip in page["clips"]] == [two["id"], one["id"]]
+    assert "user" not in page  # the email stays private
+    # the page lives beside workspaces/, where the clear-out of old matches cannot reach it
+    assert f"public/{share_id}/reel.mp4" in bucket.rows and f"public/{share_id}/{one['id']}.mp4" in bucket.rows
+    assert main.public_video(share_id, "reel").headers["location"].endswith(f"public/{share_id}/reel.mp4")
+    with pytest.raises(main.HTTPException):
+        main.public_video(share_id, "source")
+    with pytest.raises(main.HTTPException):
+        main.public_page("nosuchpage")
+
+    # publishing again refreshes the same page, not a second one
+    assert store.publish_match(pid)["share"] == share_id
+    assert [row["id"] for row in store.list_shares()] == [share_id]
+
+    # the match is cleared out after its day; the page is still there
+    data = store.load(pid)
+    data["created_at"] = "2020-01-01T00:00:00+00:00"
+    store._save_project(data)
+    monkeypatch.setattr(store.config, "RETAIN_HOURS", 24.0)
+    assert store.list_projects() == []
+    assert main.public_page(share_id)["title"] == "public"
+
+    store.unpublish(share_id)
+    assert not [key for key in bucket.rows if key.startswith("public/")]
+    with pytest.raises(main.HTTPException):
+        main.public_page(share_id)
+
+
+def test_only_the_owner_or_an_admin_changes_a_public_page(monkeypatch):
+    monkeypatch.setattr(main.auth, "ENABLED", True)
+    monkeypatch.setattr(main.auth, "is_admin", lambda email: email == "admin@example.com")
+    row = {"user": "owner@example.com"}
+    assert main._own(row, "owner@example.com") and main._own(row, "admin@example.com")
+    assert not main._own(row, "other@example.com") and not main._own(row, "")

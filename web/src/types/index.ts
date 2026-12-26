@@ -39,6 +39,7 @@ export type Project = {
   highlights_error: string;
   highlights_progress: number;
   user_name: string;
+  share: string;
   scorecard: string;
 };
 
@@ -96,4 +97,16 @@ export type ClipLook = {
   caption_position: CaptionPosition;
   caption_style: CaptionStyle;
   effect: ClipEffect;
+};
+
+/** A public page: a match's finished reel and clips, open to anyone with the link. */
+export type Share = {
+  id: string;
+  project_id: string;
+  title: string;
+  user_name: string;
+  created_at: string;
+  updated_at: string;
+  reel: boolean;
+  clips: { id: string; caption: string; seconds: number }[];
 };

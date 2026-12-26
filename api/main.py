@@ -65,6 +65,63 @@ def me(email: str = Depends(auth.require)):
     return {"email": email, "ticket": auth.make_ticket() if auth.ENABLED else "", "admin": auth.is_admin(email)}
 
 
+def _own(row, email):
+    """With sign-in on, a person changes only what they opened. An admin changes anything."""
+    if not auth.ENABLED:
+        return True
+    return bool(email) and (auth.is_admin(email) or email in row.get("users", []) or email == row.get("user"))
+
+
+def _share(share_id):
+    try:
+        return store.load_share(share_id)
+    except KeyError:
+        raise HTTPException(404, "That page is not public.")
+
+
+def _public(share):
+    return {key: share.get(key) for key in ("id", "project_id", "title", "user_name", "created_at", "updated_at", "reel", "clips")}
+
+
+@app.get("/api/public/{share_id}")
+def public_page(share_id: str):
+    """Open to anyone who has the link. Nothing else about the match is reachable from here."""
+    return _public(_share(share_id))
+
+
+@app.get("/api/public/{share_id}/{name}")
+def public_video(share_id: str, name: str, download: int = 0):
+    _share(share_id)
+    try:
+        path = store.share_file(share_id, name)
+    except KeyError:
+        raise HTTPException(404, "That video is not on this page.")
+    return _send(path, "video/mp4", filename=f"cricreel-{name}.mp4" if download else None, cache=True)
+
+
+@api.get("/api/shares")
+def list_shares(email: str = Depends(auth.require)):
+    return [_public(row) for row in store.list_shares() if _own(row, email)]
+
+
+@api.delete("/api/shares/{share_id}")
+def remove_share(share_id: str, email: str = Depends(auth.require)):
+    if not _own(_share(share_id), email):
+        raise HTTPException(403, "Only the person who made it public, or an admin, can take it down.")
+    store.unpublish(share_id)
+    return {"ok": True}
+
+
+@api.post("/api/projects/{project_id}/share", response_model=Project)
+def share_project(project_id: str, email: str = Depends(auth.require)):
+    if not _own(_project(project_id), email):
+        raise HTTPException(403, "Only the person who opened this match, or an admin, can make it public.")
+    try:
+        return store.publish_match(project_id, email, auth.name_of(email) if email else "")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @api.get("/api/projects", response_model=list[Project])
 def list_projects(email: str = Depends(auth.require)):
     """An admin gets every match. Everyone else gets the ones they opened."""

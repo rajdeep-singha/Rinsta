@@ -33,8 +33,37 @@ def _s3():
     return _client
 
 
+# Folders that belong to the site, not to one match. In the bucket they sit beside
+# workspaces/, so the rule that clears old matches out never touches them.
+SITE_FOLDERS = ("config", "public")
+
+
 def _key(path):
-    return "workspaces/" + Path(path).relative_to(WORKSPACES).as_posix()
+    rel = Path(path).relative_to(WORKSPACES).as_posix()
+    return rel if rel.split("/")[0] in SITE_FOLDERS else "workspaces/" + rel
+
+
+def copy(src, dest):
+    """Copy one stored file to another place in the store. The bucket does it itself: nothing is downloaded."""
+    src, dest = Path(src), Path(dest)
+    if not REMOTE:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+        return
+    _s3().copy_object(Bucket=config.R2_BUCKET, Key=_key(dest),
+                      CopySource={"Bucket": config.R2_BUCKET, "Key": _key(src)})
+
+
+def folders(path):
+    """The names of the folders directly inside a folder."""
+    path = Path(path)
+    if not REMOTE:
+        return sorted(row.name for row in path.iterdir() if row.is_dir()) if path.exists() else []
+    found = []
+    prefix = _key(path) + "/"
+    for page in _s3().get_paginator("list_objects_v2").paginate(Bucket=config.R2_BUCKET, Prefix=prefix, Delimiter="/"):
+        found += [row["Prefix"][len(prefix):].strip("/") for row in page.get("CommonPrefixes", [])]
+    return sorted(found)
 
 
 def _missing(exc):

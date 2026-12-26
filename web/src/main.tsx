@@ -10,6 +10,7 @@ const Matches = lazy(() => import("./pages/Matches"));
 const MatchPage = lazy(() => import("./pages/MatchPage"));
 const Desk = lazy(() => import("./pages/Desk"));
 
+const Watch = lazy(() => import("./pages/Watch"));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
@@ -24,6 +25,7 @@ createRoot(document.getElementById("root")!).render(
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+          <Route path="/watch/:id" element={<Watch />} />
       </Suspense>
     </BrowserRouter>
   </StrictMode>,

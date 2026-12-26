@@ -5,6 +5,7 @@ that needs the video itself is a task at the bottom of this file, and
 api.jobs decides where tasks run.
 """
 import re
+import secrets
 import shutil
 import threading
 import uuid
@@ -685,6 +686,95 @@ def _export_merge(project_id):
     with LOCK:
         _write(_merge_file(project_id), {"clip_ids": clip_ids, "merged": True})
     return True
+
+
+# ---------- public pages ----------
+# Making a match public copies its finished reel and clips to public/<share id>/.
+# That copy is the whole public page: it stays when the match itself is cleared
+# out after a day, and it goes when the page is made private again.
+
+def _share_folder(share_id):
+    if not SAFE.match(share_id or ""):
+        raise KeyError(share_id)
+    return WORKSPACES / "public" / share_id
+
+
+def load_share(share_id):
+    data = _read(_share_folder(share_id) / "share.json", None)
+    if not data:
+        raise KeyError(share_id)
+    return data
+
+
+def list_shares():
+    found = []
+    for share_id in files.folders(WORKSPACES / "public"):
+        try:
+            found.append(load_share(share_id))
+        except KeyError:
+            continue
+    return sorted(found, key=lambda row: row.get("created_at") or "", reverse=True)
+
+
+def share_file(share_id, name):
+    """The reel or one clip of a public page. name is "reel" or a clip id."""
+    data = load_share(share_id)
+    if name == "reel":
+        if not data.get("reel"):
+            raise KeyError(name)
+    elif name not in {clip["id"] for clip in data.get("clips", [])}:
+        raise KeyError(name)
+    return _share_folder(share_id) / f"{name}.mp4"
+
+
+def publish_match(project_id, user="", user_name=""):
+    """Put the match's reel and finished clips on a public page, or refresh the page it has."""
+    with LOCK:
+        data = load(project_id)
+        exports = folder_for(project_id) / "exports"
+        in_reel = data["merge_ids"] if data["merged"] else []
+        clips = [clip for clip in data["clips"] if clip.get("exported") and files.exists(exports / f"{clip['id']}.mp4")]
+        clips.sort(key=lambda clip: (in_reel.index(clip["id"]) if clip["id"] in in_reel else len(in_reel), clip["start"]))
+        reel = bool(data["merged"]) and files.exists(exports / "merge.mp4")
+        if not reel and not clips:
+            raise ValueError("Build the reel first. A public page shows the reel and its clips.")
+        share_id = data.get("share") or secrets.token_urlsafe(12)
+        folder = _share_folder(share_id)
+        old = _read(folder / "share.json", None) or {}
+        files.remove_folder(folder)
+        if reel:
+            files.copy(exports / "merge.mp4", folder / "reel.mp4")
+        for clip in clips:
+            files.copy(exports / f"{clip['id']}.mp4", folder / f"{clip['id']}.mp4")
+        _write(folder / "share.json", {
+            "id": share_id,
+            "project_id": project_id,
+            "title": data["title"],
+            "user": old.get("user") or user,
+            "user_name": old.get("user_name") or user_name,
+            "created_at": old.get("created_at") or _now(),
+            "updated_at": _now(),
+            "reel": reel,
+            "clips": [{"id": clip["id"], "caption": clip.get("caption") or clip.get("person") or "",
+                       "seconds": round(clip["end"] - clip["start"], 1)} for clip in clips],
+        })
+        data["share"] = share_id
+        _save_project(data)
+        return load(project_id)
+
+
+def unpublish(share_id):
+    """Take a public page down. The match, if it is still there, goes back to private."""
+    with LOCK:
+        share = load_share(share_id)
+        files.remove_folder(_share_folder(share_id))
+        try:
+            data = load(share["project_id"])
+        except KeyError:
+            return
+        if data.get("share") == share_id:
+            data["share"] = ""
+            _save_project(data)
 
 
 # The work that needs the video on disk. api.jobs runs these here or on the worker.

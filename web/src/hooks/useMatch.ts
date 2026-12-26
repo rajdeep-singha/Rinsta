@@ -73,6 +73,18 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
       }
     },
 
+    /** Put the reel and its clips on a public page, or refresh the page with the latest ones. */
+    publish: () =>
+      act("Publishing", "Could not make the match public.", async () => setProject(await api.publishMatch(id))),
+
+    /** Take the public page down. */
+    unpublish: () =>
+      act("Making private", "Could not make the match private.", async () => {
+        if (!project?.share) return;
+        await api.removeShare(project.share);
+        setProject({ ...project, share: "" });
+      }),
+
     /** Cut the chosen moments, join them in match order, and download the reel. */
     buildReel: (chosen: HighlightEvent[]) =>
       act("Building the reel", "Could not build the reel.", async () => {

@@ -103,6 +103,23 @@
 .build-bar { position: sticky; bottom: 16px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 16px; background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(10px); box-shadow: 0 10px 30px -12px rgba(16, 20, 16, 0.25); }
 .reel-out { width: min(280px, 100%); border-radius: 12px; background: #000; }
 
+/* Public page: the switch on a match, and the page a visitor sees. */
+.rows div.rowlink { display: flex; align-items: center; gap: 16px; padding: 14px 0; }
+.badge-pill.muted { background: var(--surface-2); color: var(--mid); }
+.share-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.share-head p { margin: 4px 0 0; max-width: 46rem; font-size: 14px; color: var(--mid); }
+.share-link { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.share-link a { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--ink); text-decoration: none; }
+.share-link a:hover { text-decoration: underline; }
+.watch-reel { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; }
+.watch-reel video { width: min(300px, 100%); aspect-ratio: 9 / 16; border-radius: 14px; background: #000; }
+.watch-reel > div { min-width: 220px; flex: 1; }
+.watch-reel p { margin: 4px 0 0; font-size: 14px; color: var(--mid); }
+.watch-clips { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; }
+.watch-clips li { display: grid; gap: 6px; }
+.watch-clips video { width: 100%; aspect-ratio: 9 / 16; border-radius: 12px; background: #000; }
+.watch-clips strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* The clip editor sits inside the shell and takes its colours from the same tokens. */
 .shell .app { min-height: 0; background: none; }
 .shell .topbar { position: static; padding: 0 0 16px; background: none; backdrop-filter: none; border: 0; }
