@@ -46,7 +46,7 @@ export default function MergeDesk({ project, busy, previewUrl, onOrder, onMerge 
                   <span>
                     {clock(clip.start)} – {clock(clip.end)}
                   </span>
-                  <i>{clip.caption || "No caption yet"}</i>
+                  <i>{clip.caption || clip.label || "No caption"}</i>
                   <em>{clip.exported ? "Cut ready" : "Will cut on merge"}</em>
                 </div>
                 <button type="button" onClick={() => onOrder([...mergeIds, clip.id])} disabled={busy}>
@@ -76,7 +76,7 @@ export default function MergeDesk({ project, busy, previewUrl, onOrder, onMerge 
                   <span>
                     {clock(clip.start)} – {clock(clip.end)}
                   </span>
-                  <i>{clip.caption || "No caption yet"}</i>
+                  <i>{clip.caption || clip.label || "No caption"}</i>
                 </div>
                 <div className="merge-moves">
                   <button type="button" className="secondary" onClick={() => move(clip.id, -1)} disabled={busy || index === 0}>

@@ -35,6 +35,7 @@ class Clip(BaseModel):
     caption_style: str = "classic"
     effect: str = "none"
     song: str = ""
+    label: str = ""   # what the clip is, for the page. Not burned into the video.
     exported: bool = False
 
 

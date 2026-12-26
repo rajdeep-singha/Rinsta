@@ -11,7 +11,10 @@ its time is:
   unsure  only the team total says so; the batters could not be read
 
 The ball itself is the pitch-movement peak shortly before the bar moved, and
-before the full-screen OUT / 4 / 6 card when the stream shows one.
+before the full-screen OUT / 4 / 6 card when the stream shows one. A clip is a
+few seconds round that ball and stops before the card, so a reel is the shots
+and nothing else. cricreel.highlights.sound then listens for the bat and moves
+each clip onto it.
 """
 from dataclasses import dataclass
 
@@ -20,11 +23,16 @@ from cricreel.names import _edit, match_player, norm
 
 # Raise this whenever the way moments are found or timed changes. Moments and
 # clips made by an older number are treated as out of date.
-DETECTOR = 4
+DETECTOR = 5
 
-PRE = 4.0        # seconds of run-up kept before the shot
-WICKET_PRE = 7.0 # a wicket keeps more: the run-up, and the scorer is slower to enter it
-POST = 5.0       # seconds kept after the bar settles, for the celebration
+LEAD = 2.0         # seconds kept before the bat meets the ball: the last strides and the delivery
+FOLLOW = 3.0       # seconds kept after it: the ball on its way to the rope
+WICKET_LEAD = 3.0  # a wicket is timed less surely, so it keeps more each side
+WICKET_FOLLOW = 5.0
+SHORTEST = 1.0     # a clip runs at least this long past the ball, card or no card
+SWING = 0.7        # the pitch moves most a little after the bat meets the ball
+UNHEARD = 1.0      # timed by movement alone, the ball is more often earlier than later: the clip leans that way
+GUESS = 3.5        # kept each side of a ball that was neither seen moving nor heard
 MAX_LAG = 13.0   # the scorer can be this slow to move the bar after a ball
 WICKET_LAG = 30.0  # a wicket takes longer to enter: how out, who caught it
 MIN_LAG = 1.5    # movement this close to the update is the aftermath, not the ball
@@ -35,6 +43,9 @@ CARD = 35.0      # the full-screen OUT / 4 / 6 card moves the pitch view at leas
 CARD_LEAD = 8.0  # the card comes up within this long before the bar changes
 CARD_LAG = 10.0  # and the ball was bowled within this long before the card
 CARD_SHARE = 0.55
+CARD_RISE = 3.0  # the card wipes in for up to this long before it fills the screen
+CARD_FIRST = 25.0  # and that first movement is at least this big
+CARD_CLEAR = 0.75  # a clip ends this long before the card comes up
 
 
 @dataclass
@@ -58,6 +69,9 @@ class Event:
     innings: int = 0
     confidence: str = "exact"   # exact | window | unsure
     after: float = 0.0          # the bar's previous update; the ball came after it
+    ball: float | None = None   # when the bat met the ball, or None when the time was only worked out
+    card: float | None = None   # when the full-screen OUT / 4 / 6 card came up, if the stream showed one
+    heard: bool = False         # the ball time is the sound of the bat, not only the movement
 
 
 def event_key(event):
@@ -67,14 +81,28 @@ def event_key(event):
 
 
 def ball_time(event):
-    """The match second the ball was played, or None when the time was only worked out.
-
-    A moment's clip starts a fixed lead before the ball, so the ball is that far in.
-    """
+    """The match second the ball was played, or None when the time was only worked out."""
     get = event.get if isinstance(event, dict) else lambda name, default=None: getattr(event, name, default)
     if get("confidence", "exact") == "window":
         return None
-    return round(get("start", 0.0) + (WICKET_PRE if get("kind") == "wicket" else PRE), 2)
+    if not isinstance(event, dict) or "ball" in event:
+        return get("ball")
+    # A moment saved before the ball had a field of its own: its clip began a fixed lead before it.
+    return round(get("start", 0.0) + (7.0 if get("kind") == "wicket" else 4.0), 2)
+
+
+def cut(kind, ball, card=None, heard=False, seen=True):
+    """Where a clip starts and ends for a ball played at `ball`: a few seconds, and none of the card.
+
+    heard: the time is the sound of the bat. seen: the pitch was seen to move for this ball.
+    """
+    lead, follow = (WICKET_LEAD, WICKET_FOLLOW) if kind == "wicket" else (LEAD, FOLLOW)
+    if kind != "wicket" and not heard:
+        lead, follow = (lead + UNHEARD, follow - UNHEARD) if seen else (GUESS, GUESS)
+    end = ball + follow
+    if card is not None:
+        end = max(ball + SHORTEST, min(end, card - CARD_CLEAR))
+    return max(0.0, round(ball - lead, 2)), round(end, 2)
 
 
 def over_num(over):
@@ -84,8 +112,22 @@ def over_num(over):
         return None
 
 
+def _card(peaks, t):
+    """(when the full-screen card came up, when it filled the screen) near the bar change at t, or None."""
+    big = [pk for pk in peaks if t - CARD_LEAD <= pk["t"] <= t + 1 and pk["motion"] >= CARD]
+    if not big:
+        return None
+    full = big[0]["t"]
+    # The card wipes in before it fills the screen. That first, smaller movement
+    # is the card too: taken for the ball, the clip would be the card and no shot.
+    rise = [pk["t"] for pk in peaks if full - CARD_RISE <= pk["t"] < full and pk["motion"] >= CARD_FIRST]
+    return (min(rise) if rise else full), full
+
+
 def _ball_time(peaks, t, after=None, max_lag=MAX_LAG):
-    """When the ball was actually played, ahead of the bar change at t.
+    """(the pitch movement of the ball, how big it was, when the card came up or None).
+
+    This is the ball being played, ahead of the bar change at t.
 
     The bar lags the ball, so this looks back across the lag window and anchors
     on the first big pitch movement in it, the shot or the dismissal, rather
@@ -97,38 +139,42 @@ def _ball_time(peaks, t, after=None, max_lag=MAX_LAG):
     # ball. It is the biggest movement near the bar change, so left alone it
     # gets taken for the ball. When it is there, the ball is looked for in the
     # seconds before it, and the first real movement in them is the delivery.
-    card = [pk for pk in peaks if t - CARD_LEAD <= pk["t"] <= t + 1 and pk["motion"] >= CARD]
+    card = _card(peaks, t)
     if card:
-        shown = card[0]["t"]
-        low = shown - CARD_LAG
-        if after is not None and shown - after > 4:
+        shown, full = card
+        low = full - CARD_LAG
+        if after is not None and full - after > 4:
             low = max(low, after)
         before = [pk for pk in peaks if low <= pk["t"] <= shown - 2]
         if before:
             strongest = max(pk["motion"] for pk in before)
             for pk in before:
                 if pk["motion"] >= CARD_SHARE * strongest:
-                    return pk["t"], pk["motion"]
-        return round(max(low, shown - 6), 2), 0.0
+                    return pk["t"], pk["motion"], shown
+        return round(max(low, shown - 6), 2), 0.0, shown
     low = t - max_lag
     if after is not None and t - after > MIN_LAG + 2:
         low = max(low, after)
     window = [pk for pk in peaks if low <= pk["t"] <= t - MIN_LAG]
     if not window:
-        return round(max(low, t - FALLBACK), 2), 0.0
+        return round(max(low, t - FALLBACK), 2), 0.0, None
     strongest = max(pk["motion"] for pk in window)
     for pk in window:
         if pk["motion"] >= PEAK_SHARE * strongest:
-            return pk["t"], pk["motion"]
-    return round(max(low, t - FALLBACK), 2), 0.0
+            return pk["t"], pk["motion"], None
+    return round(max(low, t - FALLBACK), 2), 0.0, None
 
 
-def _span(peaks, t, after, confidence, max_lag=MAX_LAG, pre=PRE):
-    """Clip start, clip end and the movement found, for an event at t."""
+def _span(peaks, t, after, confidence, kind, max_lag=MAX_LAG):
+    """What is known of when an event at t was played: its clip, the movement, the ball, the card."""
     if confidence == "window":
-        return max(0.0, round(t - FALLBACK - PRE - LOOSE, 2)), round(t + POST + LOOSE, 2), 0.0
-    ball_t, motion = _ball_time(peaks, t, after, max_lag)
-    return max(0.0, round(ball_t - pre, 2)), round(t + POST, 2), motion
+        # Somewhere in here. The clip is long because the ball could not be placed.
+        start, end = max(0.0, round(t - FALLBACK - LOOSE - LEAD, 2)), round(t + LOOSE, 2)
+        return {"start": start, "end": end, "motion": 0.0, "ball": None, "card": None}
+    moved, motion, card = _ball_time(peaks, t, after, max_lag)
+    ball = round(moved - SWING, 2) if motion else moved
+    start, end = cut(kind, ball, card, seen=bool(motion))
+    return {"start": start, "end": end, "motion": motion, "ball": ball, "card": card}
 
 
 def _tag(raw, people):
@@ -204,14 +250,13 @@ def _boundaries(states, peaks, people, number):
             confidence = "unsure"
         bowler = _person_name((cur.get("bowler") or {}).get("name") or "", people)
         for bat, kind in hits:
-            start, end, motion = _span(peaks, cur["t"], prev["t"], confidence)
             player = _person_name(bat["name"], people)
             events.append(Event(
-                kind=kind, t=cur["t"], start=start, end=end,
+                kind=kind, t=cur["t"], **_span(peaks, cur["t"], prev["t"], confidence, kind),
                 over=cur["over"], runs=cur["runs"], wickets=cur["wickets"],
                 player=player, player_runs=bat["runs"], bowler=bowler,
                 detail=f"{kind.upper()} {player}".strip(), d_runs=6 if kind == "six" else 4,
-                motion=motion, innings=number, confidence=confidence, after=prev["t"],
+                innings=number, confidence=confidence, after=prev["t"],
             ))
     return events
 
@@ -245,26 +290,24 @@ def _fill_from_card(states, events, peaks, people, inn):
             if len(gaps) != short:
                 continue
             for prev, cur, bat in gaps:
-                start, end, motion = _span(peaks, cur["t"], prev["t"], "window")
                 added.append(Event(
-                    kind=kind, t=cur["t"], start=start, end=end,
+                    kind=kind, t=cur["t"], **_span(peaks, cur["t"], prev["t"], "window", kind),
                     over=cur["over"], runs=cur["runs"], wickets=cur["wickets"],
                     player=batter.name, player_runs=bat["runs"],
                     bowler=_person_name((cur.get("bowler") or {}).get("name") or "", people),
-                    detail=f"{kind.upper()} {batter.name}", d_runs=worth, motion=motion,
+                    detail=f"{kind.upper()} {batter.name}", d_runs=worth,
                     innings=inn.number, confidence="window", after=prev["t"],
                 ))
     return added
 
 
 def _wicket(peaks, t, after, confidence, state, number, player, player_runs, bowler, how, over=""):
-    start, end, motion = _span(peaks, t, after, confidence, WICKET_LAG, WICKET_PRE)
     tail = how or (f"b {bowler}" if bowler else "out")
     return Event(
-        kind="wicket", t=round(t, 2), start=start, end=end,
+        kind="wicket", t=round(t, 2), **_span(peaks, t, after, confidence, "wicket", WICKET_LAG),
         over=over or state["over"], runs=state["runs"], wickets=state["wickets"],
         player=player, player_runs=player_runs, bowler=bowler,
-        detail=f"{player} {tail}".strip(), d_runs=0, motion=motion,
+        detail=f"{player} {tail}".strip(), d_runs=0,
         innings=number, confidence=confidence, after=after,
     )
 

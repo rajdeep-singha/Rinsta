@@ -87,10 +87,11 @@ export default function ReelEditor({
             <li key={clip.id}>
               <b>{index + 1}</b>
               <div className="reel-edit-main">
+                {clip.label ? <strong>{clip.label}</strong> : null}
                 <input
                   value={value.caption}
                   onChange={(e) => edit(clip, { caption: e.target.value })}
-                  placeholder="Caption"
+                  placeholder="No caption on the video. Type one to add it."
                   aria-label={`Caption of moment ${index + 1}`}
                   disabled={locked}
                 />

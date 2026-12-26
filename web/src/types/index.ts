@@ -19,6 +19,8 @@ export type Clip = {
   caption_style: CaptionStyle;
   effect: ClipEffect;
   song: string;
+  /** What the clip is, for the page. Not burned into the video. */
+  label: string;
   exported: boolean;
 };
 

@@ -30,8 +30,8 @@ def _now():
 
 _read = files.read_json
 _write = files.write_json
-# Where in a moment its poster frame is taken. The web asks for start + this.
-POSTER_AT = 4.5
+# Where in a moment its poster frame is taken: just after the ball. The web asks for start + this.
+POSTER_AT = 2.5
 
 
 def folder_for(project_id):
@@ -112,11 +112,11 @@ def _resync_clips(project_id, rows):
     the new scan no longer has that moment, the clip is dropped, so a wrong
     moment cannot outlive the scan that made it.
     """
-    from cricreel.highlights.events import event_key
+    from cricreel.highlights.events import ball_time, event_key
     by_key = {}
     for row in rows:
         by_key.setdefault(event_key(row), row)
-    gone = []
+    gone, moved = [], set()
     with LOCK:
         clips = _read(_clips_file(project_id), [])
         for clip in clips:
@@ -125,10 +125,21 @@ def _resync_clips(project_id, rows):
             row = by_key.get(clip.get("event_key") or "")
             if row is None:
                 gone.append(clip["id"])
-            elif (clip["start"], clip["end"]) != (round(row["start"], 3), round(row["end"], 3)):
+                continue
+            clip["shot"], clip["label"] = ball_time(row), row.get("caption") or ""
+            if clip.get("caption") and clip["caption"] == clip["label"]:
+                # The stock caption nobody reworded. Moments no longer come with one burned in.
+                clip["caption"], clip["exported"] = "", False
+                moved.add(clip["id"])
+            if (clip["start"], clip["end"]) != (round(row["start"], 3), round(row["end"], 3)):
                 clip["start"], clip["end"] = round(row["start"], 3), round(row["end"], 3)
                 clip["exported"] = False
+                moved.add(clip["id"])
         _write(_clips_file(project_id), clips)
+        merge = _merge_state(project_id, clips)
+        if merge["merged"] and moved & set(merge["clip_ids"]):
+            merge["merged"] = False  # the reel was built from the old cuts
+            _write(_merge_file(project_id), merge)
     for clip_id in gone:
         delete_clip(project_id, clip_id)
     return gone
@@ -223,7 +234,7 @@ def _scan_window(project_id, start, span):
 def _detect(project_id):
     try:
         from cricreel import highlights
-        from cricreel.highlights import scan as scanner
+        from cricreel.highlights import scan as scanner, sound
         data = load(project_id)
         url = data.get("url") or ""
         match = load_card(project_id)
@@ -249,12 +260,19 @@ def _detect(project_id):
             scan = scanner.assemble(data["duration"], parts)
             _write(scan_file, scan)
         events, report = highlights.find(scan, match)
+        have_video = files.fetch(source_path(project_id))
+        if have_video:
+            try:
+                # The movement puts a ball within a second or two; the sound of the bat is the ball.
+                sound.settle(source_path(project_id), events)
+            except Exception:
+                pass  # the moments keep the times the movement gave
         rows = []
         for event in events:
             row = asdict(event)
             row["id"] = uuid.uuid4().hex[:8]
             rows.append(row)
-        if files.REMOTE and files.fetch(source_path(project_id)):
+        if files.REMOTE and have_video:
             _posters(project_id, rows)
         _write(_events_file(project_id), rows)
         _write(_coverage_file(project_id), report)
@@ -277,12 +295,11 @@ def accept_event(project_id, event_id):
             for clip in load(project_id)["clips"]:
                 if clip.get("event_key") == event_key(row):
                     return clip
-            clip = add_clip(
-                project_id, row["start"], row["end"],
-                row.get("caption") or "", row.get("player") or "",
-            )
+            # No caption is burned in unless someone writes one. The label only names the clip on the page.
+            clip = add_clip(project_id, row["start"], row["end"], "", row.get("player") or "")
             return update_clip(project_id, clip["id"], {
                 "caption_style": "bar", "auto": True, "event_key": event_key(row), "shot": ball_time(row),
+                "label": row.get("caption") or "",
             })
     raise KeyError(event_id)
 
@@ -337,6 +354,7 @@ def _clip_defaults(clip):
     clip.setdefault("caption_style", "classic")
     clip.setdefault("effect", "none")
     clip.setdefault("song", "")
+    clip.setdefault("label", "")
     clip.setdefault("exported", False)
     return clip
 
@@ -571,6 +589,7 @@ def update_clip(project_id, clip_id, changes):
         if "auto" in changes:
             found["auto"], found["event_key"] = bool(changes["auto"]), changes.get("event_key") or ""
             found["shot"] = changes.get("shot")
+            found["label"] = changes.get("label") or ""
         elif (found["start"], found["end"]) != before:
             found["auto"] = False  # re-timed by hand: a later scan leaves it alone
         if found["end"] <= found["start"]:
@@ -644,7 +663,7 @@ def _export_clip(project_id, clip_id):
         effect=clip.get("effect") or "none",
         song=song if has_song else None,
     )
-    text = clip["caption"] or clip["person"] or "clip"
+    text = clip["caption"] or clip.get("label") or clip["person"] or "clip"
     caption.write_text(text + "\n")
     files.publish(dest, "video/mp4")
     files.publish(caption, "text/plain")
@@ -711,7 +730,7 @@ def _export_merge(project_id):
             _export_clip(project_id, clip_id)
         paths.append(export_file)
     dest = folder_for(project_id) / "exports" / "merge.mp4"
-    media.merge_vertical(paths, dest)
+    media.merge_vertical(paths, dest, mark=config.WATERMARK)
     files.publish(dest, "video/mp4")
     layout = _layout(project_id, clip_ids, paths)
     with LOCK:
@@ -972,7 +991,7 @@ def publish_match(project_id, user="", user_name=""):
             "created_at": old.get("created_at") or _now(),
             "updated_at": _now(),
             "reel": reel,
-            "clips": [{"id": clip["id"], "caption": clip.get("caption") or clip.get("person") or "",
+            "clips": [{"id": clip["id"], "caption": clip.get("caption") or clip.get("label") or clip.get("person") or "",
                        "seconds": round(clip["end"] - clip["start"], 1)} for clip in clips],
         })
         data["share"] = share_id

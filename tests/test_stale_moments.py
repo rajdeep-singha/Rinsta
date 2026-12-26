@@ -35,6 +35,36 @@ def test_a_rescan_moves_an_accepted_clip_to_the_new_time(project):
     assert moved["exported"] is False
 
 
+def test_a_moment_is_accepted_with_no_caption_burned_in(project):
+    clip = store.accept_event(project, "old")
+    assert clip["caption"] == ""
+    assert clip["label"] == "OUT — Aanuj Agarwwal"
+
+
+def test_a_rescan_takes_the_stock_caption_off_and_marks_the_reel_stale(project):
+    first = store.accept_event(project, "old")
+    second = store.add_clip(project, 100.0, 105.0, "My cut", "")
+    # as an older version left it: the stock caption burned in, and a reel built from it
+    store.update_clip(project, first["id"], {"caption": "OUT — Aanuj Agarwwal"})
+    store._write(store._merge_file(project), {"clip_ids": [first["id"], second["id"]], "merged": True})
+    assert store.load(project)["merged"]
+    store._resync_clips(project, [{**moment("new", 3430.0, 3448.0, over="8.4"), "ball": 3433.0}])
+    data = store.load(project)
+    clip = next(row for row in data["clips"] if row["id"] == first["id"])
+    assert clip["caption"] == "" and clip["label"] == "OUT — Aanuj Agarwwal"
+    assert clip["shot"] == 3433.0
+    assert next(row for row in data["clips"] if row["id"] == second["id"])["caption"] == "My cut"
+    assert not data["merged"]
+
+
+def test_a_rescan_keeps_a_caption_someone_wrote(project):
+    clip = store.accept_event(project, "old")
+    store.update_clip(project, clip["id"], {"caption": "What a ball"})
+    store._resync_clips(project, [moment("new", 3430.0, 3448.0, over="8.4")])
+    [kept] = store.load(project)["clips"]
+    assert kept["caption"] == "What a ball"
+
+
 def test_a_rescan_drops_a_clip_whose_moment_is_gone(project):
     store.accept_event(project, "old")
     # the new scan puts this wicket at 8.2, so the 8.4 moment no longer exists

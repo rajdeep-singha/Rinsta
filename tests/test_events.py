@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from cricreel.highlights.events import FALLBACK, PRE, POST, Event, classify, coverage
+from cricreel.highlights.events import FALLBACK, FOLLOW, LEAD, SWING, UNHEARD, Event, classify, coverage, cut
 from cricreel.highlights.timeline import balls_of
 from cricreel.highlights.score import score_event, tier_events, tier_for
 from cricreel.models import Batter, Dismissal, Innings, Match
@@ -72,9 +72,11 @@ def test_ball_time_uses_the_peak_before_the_bar_change():
     peaks = [{"t": 90, "motion": 12}, {"t": 96, "motion": 30}, {"t": 120, "motion": 20}]
     states = [state(80, 50, 2, "10.0"), state(100, 56, 2, "10.1", [bat("Khan", 26, 16), bat("Sharma", 12, 9)])]
     [six] = classify(states, peaks, match=None)
-    assert six.start == round(96 - PRE, 2)
-    assert six.end == round(100 + POST, 2)
     assert six.motion == 30
+    # the pitch moves a little after the bat meets the ball
+    assert six.ball == round(96 - SWING, 2)
+    assert (six.start, six.end) == cut("six", six.ball)
+    assert six.end - six.start == LEAD + FOLLOW == 5.0
 
 
 def test_ball_time_prefers_the_shot_over_the_aftermath():
@@ -82,7 +84,7 @@ def test_ball_time_prefers_the_shot_over_the_aftermath():
     states = [state(60, 50, 2, "10.0"), state(100, 56, 2, "10.1", [bat("Khan", 26, 16), bat("Sharma", 12, 9)])]
     [six] = classify(states, peaks, match=None)
     assert six.motion == 34
-    assert six.start == round(88 - PRE, 2)
+    assert six.ball == round(88 - SWING, 2)
 
 
 def test_ball_time_does_not_reach_back_past_the_previous_update():
@@ -97,15 +99,47 @@ def test_ball_time_looks_before_the_full_screen_card():
     peaks = [{"t": 86, "motion": 9}, {"t": 88, "motion": 21}, {"t": 96, "motion": 35}, {"t": 97.5, "motion": 43}]
     states = [state(60, 50, 2, "10.0"), state(100, 56, 2, "10.1", [bat("Khan", 26, 16), bat("Sharma", 12, 9)])]
     [six] = classify(states, peaks, match=None)
-    assert six.start == round(88 - PRE, 2)
+    assert six.ball == round(88 - SWING, 2)
     assert six.motion == 21
+    assert six.card == 96
+
+
+def test_a_clip_is_five_seconds_and_stops_before_the_card():
+    # shot at 93, the 6 card wipes in at 96 and fills the screen at 97.5
+    peaks = [{"t": 93, "motion": 21}, {"t": 96, "motion": 28}, {"t": 97.5, "motion": 60}]
+    states = [state(60, 50, 2, "10.0"), state(100, 56, 2, "10.1", [bat("Khan", 26, 16), bat("Sharma", 12, 9)])]
+    [six] = classify(states, peaks, match=None)
+    assert six.card == 96
+    assert six.ball == round(93 - SWING, 2)
+    assert six.end <= 96 - 0.75
+    assert six.end - six.start <= 5.0
+
+
+def test_the_card_wiping_in_is_not_taken_for_the_ball():
+    # nothing moved for the shot; the card's own first movement is the only peak before it fills the screen
+    peaks = [{"t": 95, "motion": 29}, {"t": 97.5, "motion": 42}, {"t": 99, "motion": 38}]
+    states = [state(60, 50, 2, "10.0"), state(100, 56, 2, "10.1", [bat("Khan", 26, 16), bat("Sharma", 12, 9)])]
+    [six] = classify(states, peaks, match=None)
+    assert six.card == 95
+    assert six.motion == 0.0
+    assert six.ball < 95 - 2
+
+
+def test_a_ball_that_was_heard_is_cut_evenly_and_one_that_was_not_leans_early():
+    assert cut("four", 100.0, heard=True) == (98.0, 103.0)
+    assert cut("four", 100.0) == (98.0 - UNHEARD, 103.0 - UNHEARD)
+    assert cut("wicket", 100.0) == (97.0, 105.0)
+    # neither seen nor heard, the time is a guess and the clip is wider
+    assert cut("four", 100.0, seen=False) == (96.5, 103.5)
+    # close to the card, the clip still runs a second past the ball
+    assert cut("six", 100.0, card=101.0, heard=True) == (98.0, 101.0)
 
 
 def test_ball_time_falls_back_when_no_peak_is_near():
     states = [state(10, 50, 2, "10.0"), state(100, 54, 2, "10.1", [bat("Khan", 24, 16), bat("Sharma", 12, 9)])]
     [four] = classify(states, [{"t": 10, "motion": 30}], match=None)
     assert four.kind == "four"
-    assert four.start == round(100 - FALLBACK - PRE, 2)
+    assert four.ball == round(100 - FALLBACK, 2)
     assert four.motion == 0.0
 
 

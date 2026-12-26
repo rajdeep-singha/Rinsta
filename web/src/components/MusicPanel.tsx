@@ -74,7 +74,10 @@ export default function MusicPanel({
   const song = songs?.find((row) => row.id === songId) ?? null;
   const hooks = useMemo(() => [...(song?.hooks ?? [])].sort((a, b) => a.t - b.t), [song]);
   const shots = reel.filter((row) => row.shot !== null);
-  const captionOf = (clipId: string) => project.clips.find((clip) => clip.id === clipId)?.caption || "Moment";
+  const captionOf = (clipId: string) => {
+    const clip = project.clips.find((row) => row.id === clipId);
+    return clip?.caption || clip?.label || "Moment";
+  };
   const numberOf = (clipId: string) => reel.findIndex((row) => row.id === clipId) + 1;
 
   // The hook being placed: the one picked, else the one nearest the pinned shot, else the strongest.

@@ -91,7 +91,7 @@ export default function CutDesk(props: CutDeskProps) {
                     {clock(row.start)} – {clock(row.end)}
                   </strong>
                   <em>{(row.end - row.start).toFixed(1)}s</em>
-                  <i>{row.caption || "No caption yet"}</i>
+                  <i>{row.caption || row.label || "No caption"}</i>
                 </button>
                 <button
                   type="button"

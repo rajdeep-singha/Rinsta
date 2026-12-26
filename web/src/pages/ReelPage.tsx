@@ -38,7 +38,7 @@ export default function ReelPage() {
             <div>
               <h2>Your reel</h2>
               <p className="soft" style={{ margin: "4px 0 0" }}>
-                Vertical, with each moment's caption burned in{project.scored ? " and the music under it" : ""}. Edit it here, then rebuild.
+                Vertical, a few seconds for each moment{project.scored ? ", with the music under it" : ""}. Edit it here, then rebuild.
               </p>
             </div>
             <a className="btn sm" href={api.mergeVideoUrl(id, match.reelStamp)} download="cricreel-reel.mp4">Download</a>
