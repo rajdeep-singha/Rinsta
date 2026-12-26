@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "../api";
-import { saveFile } from "../lib/download";
 import type { Clip, ClipPatch, Coverage, HighlightEvent, Music, Project } from "../types";
 import { usePolling } from "./usePolling";
 
@@ -117,7 +116,7 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
         setReelStamp(Date.now());
       }),
 
-    /** Cut the chosen moments, join them in match order, and download the reel. Its own page opens, where it is edited and given music. */
+    /** Cut the chosen moments and join them in match order. The reel has its own page, where it is edited, given music and downloaded. */
     buildReel: (chosen: HighlightEvent[]) =>
       act("Building the reel", "Could not build the reel.", async () => {
         let clips = project?.clips ?? [];
@@ -132,7 +131,6 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
         await api.saveMergeOrder(id, ids);
         setProject(await api.exportMerge(id));
         setReelStamp(Date.now());
-        saveFile(api.mergeVideoUrl(id, Date.now()), "cricreel-reel.mp4");
       }),
   };
 }

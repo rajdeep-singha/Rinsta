@@ -65,10 +65,10 @@ export default function MatchPage() {
   const [link, setLink] = useState("");
   const [cardOpen, setCardOpen] = useState(false);
 
-  // A fresh set of moments starts with the top tier ticked.
+  // A fresh set of moments starts with nothing ticked: the person picks.
   const eventKey = events.map((e) => e.id).join(",");
   useEffect(() => {
-    setKeep(new Set(events.filter((e) => e.tier === "S").map((e) => e.id)));
+    setKeep(new Set());
     setOpen("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventKey]);
@@ -217,7 +217,7 @@ export default function MatchPage() {
             <div>
               <h2>Moments</h2>
               <p className="soft" style={{ margin: "4px 0 0" }}>
-                Tick the ones you want in the reel. The top tier starts ticked.
+                Tick the ones you want in the reel.
               </p>
             </div>
             <button type="button" className="link" onClick={match.scan} disabled={busy || stage === "scanning"}>Scan again</button>
