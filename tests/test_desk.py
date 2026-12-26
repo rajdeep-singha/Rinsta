@@ -76,3 +76,29 @@ def test_merge_vertical_joins_clips_in_order(tmp_path):
     assert joined["height"] == 1920
     assert 1.6 <= joined["duration"] <= 2.6
     assert dest.stat().st_size > 1000
+
+
+def _pixels(video, box):
+    """One frame from the middle of the video, cropped to box."""
+    from PIL import Image
+    still = video.with_suffix(".jpg")
+    run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(video), "-frames:v", "1", str(still)], check=True)
+    return Image.open(still).convert("L").crop(box)
+
+
+def test_a_reel_carries_the_watermark_on_every_clip(tmp_path):
+    from PIL import ImageChops
+    src = _sample(tmp_path / "source.mp4")
+    first, second = tmp_path / "first.mp4", tmp_path / "second.mp4"
+    export_vertical(src, first, 0.2, 1.2)
+    export_vertical(src, second, 2.0, 3.2)
+    bare, marked = tmp_path / "bare.mp4", tmp_path / "marked.mp4"
+    merge_vertical([first, second], bare)
+    merge_vertical([first, second], marked, mark="RINSTA")
+    assert abs(probe(marked)["duration"] - probe(bare)["duration"]) < 0.1
+    assert not (tmp_path / "marked.mark.png").exists()
+    corner, middle = (700, 300, 1080, 420), (200, 900, 880, 1100)
+    changed = ImageChops.difference(_pixels(bare, corner), _pixels(marked, corner)).getextrema()[1]
+    untouched = ImageChops.difference(_pixels(bare, middle), _pixels(marked, middle)).getextrema()[1]
+    assert changed > 60       # the word is there, top right, on the second clip too
+    assert untouched < 30     # and nowhere else

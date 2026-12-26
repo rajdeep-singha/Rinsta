@@ -199,6 +199,25 @@ def write_caption_png(text, position, dest, style="classic", person=""):
     return dest
 
 
+def write_mark_png(text, dest):
+    """The reel's watermark: one word, top right, inside the part a 4:5 feed crop keeps."""
+    dest = Path(dest)
+    image = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    font = _font(46, "classic")
+    letters = (text or "").strip().upper()
+    gap = 7  # letter spacing, so the word reads as a mark and not as a caption
+    width = sum(draw.textlength(letter, font=font) for letter in letters) + gap * max(len(letters) - 1, 0)
+    x, y = 1080 - 56 - width, 330
+    for letter in letters:
+        draw.text((x + 2, y + 2), letter, font=font, fill=(0, 0, 0, 110))
+        draw.text((x, y), letter, font=font, fill=(255, 255, 255, 215))
+        x += draw.textlength(letter, font=font) + gap
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    image.save(dest)
+    return dest
+
+
 def export_vertical(src, dest, start, end, caption="", caption_position="bottom",
                     caption_style="classic", person="", effect="none", song=None):
     src, dest = Path(src), Path(dest)
@@ -310,7 +329,8 @@ def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0):
     return dest
 
 
-def merge_vertical(paths, dest):
+def merge_vertical(paths, dest, mark=""):
+    """Join the clips into one reel. mark is a word to put in its corner, on every frame."""
     paths = [Path(path) for path in paths]
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -352,7 +372,15 @@ def merge_vertical(paths, dest):
             next_input += 1
         concat_in.append(f"[v{i}][a{i}]")
 
-    filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[v][a]")
+    mark_png = dest.with_suffix(".mark.png")
+    if (mark or "").strip():
+        write_mark_png(mark, mark_png)
+        cmd += ["-i", str(mark_png)]
+        # One still picture: the overlay holds its last frame for the whole reel.
+        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[joined][a]")
+        filters.append(f"[joined][{next_input}:v]overlay=0:0,format=yuv420p[v]")
+    else:
+        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[v][a]")
     cmd += [
         "-filter_complex", ";".join(filters),
         "-map", "[v]", "-map", "[a]",
@@ -361,6 +389,7 @@ def merge_vertical(paths, dest):
         "-movflags", "+faststart", str(dest),
     ]
     proc = run(cmd, capture_output=True, text=True)
+    mark_png.unlink(missing_ok=True)
     if proc.returncode != 0 or not dest.exists():
         raise MediaError("Could not merge those clips.")
     return dest

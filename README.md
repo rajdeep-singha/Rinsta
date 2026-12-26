@@ -30,8 +30,13 @@ Open http://127.0.0.1:5173
 2. `highlights/timeline.py` turns the readings into score states, innings by innings.
 3. `highlights/events.py` takes each wicket from the CricHeroes fall of wickets and each four and six from a batter's own figures, then checks the counts against the card.
 4. `highlights/score.py` ranks them S, A and B.
+5. `highlights/sound.py` listens for the bat and moves each moment onto it.
 
 The desk shows how much of the card was found. A clip marked "time approximate" is one the bar skipped past.
+
+**How long a clip is.** A four or a six is five seconds: two before the bat meets the ball and three after. The pitch movement puts the ball within a second or two, and the crack of the bat, when it can be heard, is the ball itself. A boundary that was not heard is still five seconds but starts a second earlier; one that was neither seen nor heard is seven. A wicket is eight. A clip stops before the stream's full-screen OUT / 4 / 6 card, so the card is never in a reel. Only a moment the bar skipped past is long, because its ball could not be placed; trim it on the reel page. The lengths are constants at the top of `highlights/events.py`.
+
+**What is on the video.** Nothing is written on a clip unless someone types a caption for it. Every built reel carries a watermark, top right: `CRICREEL_WATERMARK`, which is RINSTA unless set, and `off` for none.
 
 ## Engine
 
@@ -83,7 +88,7 @@ STORE=r2 uv run python manage.py removeuser someone@gmail.com
 - `ALLOWED_EMAILS` on Render is an optional second list that works even if that file is missing.
 - How long matches are kept is `RETAIN_HOURS`.
 
-**Editing a built reel.** Under "Your reel" each moment can be moved, taken out, started or ended earlier or later in half-second steps, or reworded, and other moments added. Nothing is cut until "Rebuild the reel".
+**Editing a built reel.** Under "Your reel" each moment can be moved, taken out, started or ended earlier or later in half-second steps, or given a caption, and other moments added. Nothing is cut until "Rebuild the reel".
 
 **Music.** Songs belong to the site, not to one match. Add one with "Add a song" on a match page, or drop an mp3, m4a, aac, wav, ogg or flac file in `songs/` in the repo; it is taken in the next time a match page opens. Each song is listened to once (`cricreel/music.py`) for its hooks: the places it steps up in loudness and stays up, the drop or the first bar of a chorus. Picking a song puts its strongest hook on the first shot of the reel. From there choose another hook or shot, drag the song under the reel, or nudge it by a tenth of a second; the page plays the reel and the song together, so nothing is rendered until "Put the music in the reel". A reel rebuilt after an edit keeps the hook on the shot it was put on. The shot is known for clips that came from moments; for a clip cut by hand, pause on the shot and choose the playhead. In the bucket, songs live in `songs/`, beside `workspaces/`, so the clear-out of old matches leaves them alone.
 
