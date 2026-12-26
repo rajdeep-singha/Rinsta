@@ -270,15 +270,19 @@ def _detect(project_id):
 
 
 def accept_event(project_id, event_id):
+    from cricreel.highlights.events import ball_time, event_key
     for row in load_highlights(project_id):
         if row.get("id") == event_id:
+            # A moment has one clip. Asked for again, it is the same clip, with any edits made to it.
+            for clip in load(project_id)["clips"]:
+                if clip.get("event_key") == event_key(row):
+                    return clip
             clip = add_clip(
                 project_id, row["start"], row["end"],
                 row.get("caption") or "", row.get("player") or "",
             )
-            from cricreel.highlights.events import event_key
             return update_clip(project_id, clip["id"], {
-                "caption_style": "bar", "auto": True, "event_key": event_key(row),
+                "caption_style": "bar", "auto": True, "event_key": event_key(row), "shot": ball_time(row),
             })
     raise KeyError(event_id)
 
@@ -290,7 +294,15 @@ def _merge_state(project_id, clips=None):
     for clip_id in data.get("clip_ids") or []:
         if clip_id in known and clip_id not in ids:
             ids.append(clip_id)
-    return {"clip_ids": ids, "merged": bool(data.get("merged")) and bool(ids)}
+    merged = bool(data.get("merged")) and bool(ids)
+    return {
+        "clip_ids": ids,
+        "merged": merged,
+        # Where each clip sits in the built reel. Only true of the reel while it is merged.
+        "layout": data.get("layout") or [],
+        "music": data.get("music") or None,
+        "scored": merged and bool(data.get("scored")) and bool(data.get("music")),
+    }
 
 
 # A download that has not finished in this long was stopped: the worker's own limit is two hours.
@@ -347,6 +359,10 @@ def load(project_id):
     merge = _merge_state(project_id, data["clips"])
     data["merge_ids"] = merge["clip_ids"]
     data["merged"] = merge["merged"]
+    data["reel"] = merge["layout"] if merge["merged"] else []
+    data["reel_seconds"] = round(sum(row["seconds"] for row in data["reel"]), 3)
+    data["music"] = merge["music"]
+    data["scored"] = merge["scored"]
     return data
 
 
@@ -520,9 +536,11 @@ def delete_clip(project_id, clip_id):
         merge = _merge_state(project_id, kept)
         merge["clip_ids"] = [item for item in merge["clip_ids"] if item != clip_id]
         merge["merged"] = False
+        if merge["music"] and merge["music"].get("pin") == clip_id:
+            merge["music"]["pin"] = ""
         _write(_merge_file(project_id), merge)
     exports = folder_for(project_id) / "exports"
-    for name in (f"{clip_id}.mp4", f"{clip_id}.txt", f"{clip_id}.song", f"{clip_id}.caption.png", "merge.mp4"):
+    for name in (f"{clip_id}.mp4", f"{clip_id}.txt", f"{clip_id}.song", f"{clip_id}.caption.png", "merge.mp4", "reel.mp4"):
         files.remove(exports / name)
     return load(project_id)
 
@@ -544,6 +562,7 @@ def update_clip(project_id, clip_id, changes):
             found["end"] = round(float(changes["end"]), 3)
         if "auto" in changes:
             found["auto"], found["event_key"] = bool(changes["auto"]), changes.get("event_key") or ""
+            found["shot"] = changes.get("shot")
         elif (found["start"], found["end"]) != before:
             found["auto"] = False  # re-timed by hand: a later scan leaves it alone
         if found["end"] <= found["start"]:
@@ -651,14 +670,17 @@ def save_merge_order(project_id, clip_ids):
             ordered.append(clip_id)
         current = _merge_state(project_id, data["clips"])
         merged = current["merged"] and current["clip_ids"] == ordered
-        _write(_merge_file(project_id), {"clip_ids": ordered, "merged": merged})
+        _write(_merge_file(project_id), {**current, "clip_ids": ordered, "merged": merged})
     if not merged:
-        files.remove(folder_for(project_id) / "exports" / "merge.mp4")
+        for name in ("merge.mp4", "reel.mp4"):
+            files.remove(folder_for(project_id) / "exports" / name)
     return load(project_id)
 
 
-def merge_path(project_id):
-    path = folder_for(project_id) / "exports" / "merge.mp4"
+def merge_path(project_id, clean=False):
+    """The built reel: with its music when it has some, unless the bare one is asked for."""
+    scored = _merge_state(project_id, load(project_id)["clips"])["scored"]
+    path = folder_for(project_id) / "exports" / ("reel.mp4" if scored and not clean else "merge.mp4")
     if not files.exists(path):
         raise KeyError(project_id)
     return path
@@ -683,9 +705,195 @@ def _export_merge(project_id):
     dest = folder_for(project_id) / "exports" / "merge.mp4"
     media.merge_vertical(paths, dest)
     files.publish(dest, "video/mp4")
+    layout = _layout(project_id, clip_ids, paths)
     with LOCK:
-        _write(_merge_file(project_id), {"clip_ids": clip_ids, "merged": True})
+        old = _merge_state(project_id, load(project_id)["clips"])
+        music = old["music"]
+        if music and music.get("pin"):
+            # The reel changed shape. Keep the hook on the shot it was put on.
+            was, now = _shot_at(old["layout"], music["pin"]), _shot_at(layout, music["pin"])
+            if was is not None and now is not None:
+                music["offset"] = round(music["offset"] + was - now, 3)
+        _write(_merge_file(project_id), {
+            "clip_ids": clip_ids, "merged": True, "layout": layout, "music": music, "scored": False,
+        })
+    if music:
+        try:
+            _score_reel(project_id)
+        except Exception:
+            pass  # the reel is built; the music can be laid again from the page
     return True
+
+
+# ---------- the reel's shape, and the song under it ----------
+
+def _shot_at(layout, clip_id):
+    for row in layout or []:
+        if row["id"] == clip_id:
+            return row.get("shot")
+    return None
+
+
+def _layout(project_id, clip_ids, paths):
+    """Where each clip begins in the reel, and where in the reel its ball is played."""
+    from cricreel.highlights.events import ball_time, event_key
+    by_key = {}
+    for row in _read(_events_file(project_id), []):
+        by_key.setdefault(event_key(row), row)
+    clips = {clip["id"]: clip for clip in load(project_id)["clips"]}
+    out, at = [], 0.0
+    for clip_id, path in zip(clip_ids, paths):
+        clip = clips[clip_id]
+        seconds = media.probe(path)["duration"]
+        ball = clip.get("shot")
+        if ball is None and clip.get("event_key") in by_key:
+            ball = ball_time(by_key[clip["event_key"]])
+        inside = ball is not None and clip["start"] < ball < clip["end"]
+        out.append({
+            "id": clip_id, "at": round(at, 3), "seconds": round(seconds, 3),
+            "shot": round(at + ball - clip["start"], 3) if inside else None,
+        })
+        at += seconds
+    return out
+
+
+def set_music(project_id, music):
+    """Put a song under the built reel, or move the one that is there."""
+    song = load_song(music["song"])
+    with LOCK:
+        data = load(project_id)
+        if not data["merged"]:
+            raise ValueError("Build the reel first. The music goes under the finished reel.")
+        offset = float(music.get("offset") or 0)
+        if offset <= -data["reel_seconds"] or offset >= song["duration"]:
+            raise ValueError("Placed there, the song would not be heard in the reel.")
+        pin = music.get("pin") or ""
+        state = _merge_state(project_id, data["clips"])
+        state["music"] = {
+            "song": song["id"],
+            "offset": round(offset, 3),
+            "volume": min(2.0, max(0.0, float(music.get("volume", 0.8)))),
+            "match_volume": min(1.0, max(0.0, float(music.get("match_volume", 1.0)))),
+            "pin": pin if pin in data["merge_ids"] else "",
+        }
+        state["scored"] = False
+        _write(_merge_file(project_id), state)
+    jobs.call("score_reel", project_id)
+    return load(project_id)
+
+
+def clear_music(project_id):
+    with LOCK:
+        state = _merge_state(project_id, load(project_id)["clips"])
+        state["music"], state["scored"] = None, False
+        _write(_merge_file(project_id), state)
+    files.remove(folder_for(project_id) / "exports" / "reel.mp4")
+    return load(project_id)
+
+
+def _score_reel(project_id):
+    state = _merge_state(project_id, load(project_id)["clips"])
+    music = state["music"]
+    exports = folder_for(project_id) / "exports"
+    if not music or not state["merged"] or not files.fetch(exports / "merge.mp4"):
+        raise ValueError("Build the reel first. The music goes under the finished reel.")
+    if not files.fetch(song_file(music["song"])):
+        raise ValueError("That song is not in the library any more.")
+    dest = exports / "reel.mp4"
+    media.add_music(exports / "merge.mp4", song_file(music["song"]), dest,
+                    offset=music["offset"], volume=music["volume"], match_volume=music["match_volume"])
+    files.publish(dest, "video/mp4")
+    with LOCK:
+        state = _merge_state(project_id, load(project_id)["clips"])
+        if state["merged"] and state["music"] == music:
+            state["scored"] = True
+            _write(_merge_file(project_id), state)
+    return True
+
+
+# ---------- the song library ----------
+# Songs belong to the site, not to one match: songs/<id>/ holds the audio and
+# what was heard in it. One is added from the page, or by dropping a file in the
+# songs folder of the repo, which is taken in the next time the list is asked for.
+
+SONG_FOLDER = config.ROOT / "songs"
+AUDIO = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
+         ".ogg": "audio/ogg", ".flac": "audio/flac"}
+
+
+def _song_folder(song_id):
+    if not SAFE.match(song_id or ""):
+        raise KeyError(song_id)
+    return WORKSPACES / "songs" / song_id
+
+
+def song_file(song_id):
+    return _song_folder(song_id) / "audio"
+
+
+def _song_id(filename):
+    return re.sub(r"[^\w]+", "-", Path(filename or "").stem, flags=re.ASCII).strip("-_").lower()[:60]
+
+
+def load_song(song_id):
+    data = _read(_song_folder(song_id) / "song.json", None)
+    if not data:
+        raise KeyError(song_id)
+    return data
+
+
+def list_songs():
+    ids = set(files.folders(WORKSPACES / "songs"))
+    if SONG_FOLDER.exists():
+        for path in sorted(SONG_FOLDER.iterdir()):
+            if path.suffix.lower() in AUDIO and _song_id(path.name) and _song_id(path.name) not in ids:
+                try:
+                    with path.open("rb") as handle:
+                        ids.add(add_song(path.name, handle)["id"])
+                except Exception:
+                    continue  # not a song ffmpeg can read: leave it
+    found = []
+    for song_id in ids:
+        try:
+            found.append(load_song(song_id))
+        except KeyError:
+            continue
+    return sorted(found, key=lambda row: row["name"].lower())
+
+
+def add_song(filename, fileobj):
+    kind = AUDIO.get(Path(filename or "").suffix.lower())
+    song_id = _song_id(filename)
+    if not kind or not song_id:
+        raise ValueError("A song is an mp3, m4a, aac, wav, ogg or flac file.")
+    dest = song_file(song_id)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as out:
+        shutil.copyfileobj(fileobj, out)
+    files.publish(dest, kind)
+    try:
+        jobs.call("song", song_id, Path(filename).stem, kind)
+    except Exception:
+        files.remove_folder(_song_folder(song_id))
+        raise ValueError("Could not read that song.")
+    if files.REMOTE:
+        dest.unlink(missing_ok=True)
+    return load_song(song_id)
+
+
+def _listen(song_id, name, kind):
+    """Find the song's length, shape and hooks, and write them beside it."""
+    from cricreel import music
+    if not files.fetch(song_file(song_id)):
+        raise ValueError("The song did not arrive.")
+    heard = music.analyse(song_file(song_id))
+    _write(_song_folder(song_id) / "song.json", {"id": song_id, "name": name, "type": kind, "added_at": _now(), **heard})
+    return True
+
+
+def remove_song(song_id):
+    load_song(song_id)
+    files.remove_folder(_song_folder(song_id))
 
 
 # ---------- public pages ----------
@@ -735,7 +943,8 @@ def publish_match(project_id, user="", user_name=""):
         in_reel = data["merge_ids"] if data["merged"] else []
         clips = [clip for clip in data["clips"] if clip.get("exported") and files.exists(exports / f"{clip['id']}.mp4")]
         clips.sort(key=lambda clip: (in_reel.index(clip["id"]) if clip["id"] in in_reel else len(in_reel), clip["start"]))
-        reel = bool(data["merged"]) and files.exists(exports / "merge.mp4")
+        reel_file = exports / ("reel.mp4" if data["scored"] else "merge.mp4")
+        reel = bool(data["merged"]) and files.exists(reel_file)
         if not reel and not clips:
             raise ValueError("Build the reel first. A public page shows the reel and its clips.")
         share_id = data.get("share") or secrets.token_urlsafe(12)
@@ -743,7 +952,7 @@ def publish_match(project_id, user="", user_name=""):
         old = _read(folder / "share.json", None) or {}
         files.remove_folder(folder)
         if reel:
-            files.copy(exports / "merge.mp4", folder / "reel.mp4")
+            files.copy(reel_file, folder / "reel.mp4")
         for clip in clips:
             files.copy(exports / f"{clip['id']}.mp4", folder / f"{clip['id']}.mp4")
         _write(folder / "share.json", {
@@ -786,4 +995,6 @@ TASKS = {
     "scan_window": _scan_window,
     "export_clip": _export_clip,
     "export_merge": _export_merge,
+    "score_reel": _score_reel,
+    "song": _listen,
 }

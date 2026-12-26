@@ -42,6 +42,35 @@ class MergeUpdate(BaseModel):
     clip_ids: list[str] = []
 
 
+class Hook(BaseModel):
+    t: float
+    strength: float = 1
+
+
+class Song(BaseModel):
+    id: str
+    name: str
+    duration: float = 0
+    hooks: list[Hook] = []
+    shape: list[float] = []
+
+
+class Music(BaseModel):
+    """A song under the reel. offset is where in the song the reel begins; below zero, the song comes in late."""
+    song: str
+    offset: float = 0
+    volume: float = Field(default=0.8, ge=0, le=2)
+    match_volume: float = Field(default=1, ge=0, le=1)
+    pin: str = ""   # the clip whose shot the hook was put on, so a rebuilt reel keeps them together
+
+
+class ReelClip(BaseModel):
+    id: str
+    at: float               # where the clip begins in the reel
+    seconds: float
+    shot: float | None = None   # where in the reel its ball is played, when that is known
+
+
 class HighlightEvent(BaseModel):
     id: str
     kind: str
@@ -89,6 +118,10 @@ class Project(BaseModel):
     clips: list[Clip] = []
     merge_ids: list[str] = []
     merged: bool = False
+    reel: list[ReelClip] = []
+    reel_seconds: float = 0
+    music: Music | None = None
+    scored: bool = False
     highlights_status: str = "idle"
     highlights_error: str = ""
     highlights_progress: float = 0

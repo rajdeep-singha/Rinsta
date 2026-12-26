@@ -272,6 +272,44 @@ def _has_audio(path):
     return proc.returncode == 0 and bool((proc.stdout or "").strip())
 
 
+_STEREO = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
+
+
+def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0):
+    """Lay a song under a finished reel. The picture is copied, not cut again.
+
+    offset is where in the song the reel begins. Below zero, the reel runs for
+    that long before the song comes in. A song shorter than the reel goes round
+    again, and it fades out under the last moment.
+    """
+    video, song, dest = Path(video), Path(song), Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    seconds = probe(video)["duration"]
+    cmd = ["ffmpeg", "-y", "-i", str(video), "-stream_loop", "-1"]
+    if offset > 0:
+        cmd += ["-ss", f"{offset:.3f}"]
+    cmd += ["-i", str(song)]
+    fade = min(1.5, seconds / 4)
+    chain = f"[1:a]{_STEREO},volume={max(0.0, volume):.2f}"
+    if offset < 0:
+        chain += f",adelay={int(round(-offset * 1000))}:all=1"
+    chain += f",atrim=0:{seconds:.3f},afade=t=out:st={seconds - fade:.3f}:d={fade:.3f}"
+    if match_volume > 0 and _has_audio(video):
+        chain += (f"[song];[0:a]{_STEREO},volume={match_volume:.2f}[game];"
+                  f"[game][song]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]")
+    else:
+        chain += ",alimiter=limit=0.95[a]"
+    cmd += [
+        "-filter_complex", chain, "-map", "0:v", "-map", "[a]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-t", f"{seconds:.3f}", "-movflags", "+faststart", str(dest),
+    ]
+    proc = run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not dest.exists():
+        raise MediaError("Could not add the music.")
+    return dest
+
+
 def merge_vertical(paths, dest):
     paths = [Path(path) for path in paths]
     dest = Path(dest)

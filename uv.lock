@@ -558,6 +558,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "numpy" },
     { name = "pillow" },
     { name = "python-multipart" },
     { name = "uvicorn" },
@@ -586,6 +587,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "google-auth", extras = ["requests"], marker = "extra == 'cloud'", specifier = ">=2.63.7" },
     { name = "modal", marker = "extra == 'cloud'", specifier = ">=1.7.1" },
+    { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'server'", specifier = ">=1.32.0" },
     { name = "pillow" },
     { name = "python-multipart", specifier = ">=0.0.37" },

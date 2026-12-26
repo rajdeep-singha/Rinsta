@@ -35,7 +35,7 @@ def _s3():
 
 # Folders that belong to the site, not to one match. In the bucket they sit beside
 # workspaces/, so the rule that clears old matches out never touches them.
-SITE_FOLDERS = ("config", "public")
+SITE_FOLDERS = ("config", "public", "songs")
 
 
 def _key(path):

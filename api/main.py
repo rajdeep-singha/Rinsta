@@ -12,9 +12,11 @@ from api.schemas import (
     ClipUpdate,
     HighlightEvent,
     MergeUpdate,
+    Music,
     Project,
     ProjectCreateUrl,
     ScorecardLink,
+    Song,
 )
 
 app = FastAPI(title="Cricreel")
@@ -320,13 +322,62 @@ def export_merge(project_id: str):
 
 
 @api.get("/api/projects/{project_id}/merge/video")
-def download_merge(project_id: str):
+def download_merge(project_id: str, clean: int = 0):
+    """The reel, with its music if it has some. clean=1 is the reel before the music."""
     _project(project_id)
     try:
-        path = store.merge_path(project_id)
+        path = store.merge_path(project_id, clean=bool(clean))
     except KeyError:
         raise HTTPException(404, "Merge those clips first.")
     return _send(path, "video/mp4", "cricreel-merge.mp4")
+
+
+@api.put("/api/projects/{project_id}/music", response_model=Project)
+def set_music(project_id: str, body: Music):
+    _project(project_id)
+    try:
+        return store.set_music(project_id, body.model_dump())
+    except KeyError:
+        raise HTTPException(404, "No song with that id.")
+    except Exception as exc:
+        raise HTTPException(400, str(exc) or "Could not add the music.")
+
+
+@api.delete("/api/projects/{project_id}/music", response_model=Project)
+def clear_music(project_id: str):
+    _project(project_id)
+    return store.clear_music(project_id)
+
+
+@api.get("/api/songs", response_model=list[Song])
+def list_songs():
+    return store.list_songs()
+
+
+@api.post("/api/songs", response_model=Song)
+async def add_song(file: UploadFile = File(...)):
+    try:
+        return store.add_song(file.filename, file.file)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.delete("/api/songs/{song_id}")
+def remove_song(song_id: str):
+    try:
+        store.remove_song(song_id)
+    except KeyError:
+        raise HTTPException(404, "No song with that id.")
+    return {"ok": True}
+
+
+@api.get("/api/songs/{song_id}/audio")
+def song_audio(song_id: str):
+    try:
+        song = store.load_song(song_id)
+    except KeyError:
+        raise HTTPException(404, "No song with that id.")
+    return _send(store.song_file(song_id), song.get("type") or "audio/mpeg", cache=True)
 
 
 app.include_router(api)

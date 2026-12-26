@@ -66,6 +66,17 @@ def event_key(event):
     return f"{get('innings', 0)}:{get('kind', '')}:{get('over', '')}:{norm(get('player', '') or '')}"
 
 
+def ball_time(event):
+    """The match second the ball was played, or None when the time was only worked out.
+
+    A moment's clip starts a fixed lead before the ball, so the ball is that far in.
+    """
+    get = event.get if isinstance(event, dict) else lambda name, default=None: getattr(event, name, default)
+    if get("confidence", "exact") == "window":
+        return None
+    return round(get("start", 0.0) + (WICKET_PRE if get("kind") == "wicket" else PRE), 2)
+
+
 def over_num(over):
     try:
         return float(str(over))

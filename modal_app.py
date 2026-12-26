@@ -23,7 +23,7 @@ image = (
     # yt-dlp-ejs and deno: YouTube's player challenge needs a JavaScript runtime.
     .pip_install(
         "yt-dlp", "yt-dlp-ejs", "curl_cffi", "pillow", "boto3", "fastapi", "python-multipart",
-        "rapidocr", "onnxruntime",
+        "rapidocr", "onnxruntime", "numpy",
     )
     .run_commands(
         "curl -fsSL -o /tmp/deno.zip https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip",
