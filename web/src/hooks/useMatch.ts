@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "../api";
 import { saveFile } from "../lib/download";
-import type { Clip, Coverage, HighlightEvent, Project } from "../types";
+import type { Clip, ClipPatch, Coverage, HighlightEvent, Music, Project } from "../types";
 import { usePolling } from "./usePolling";
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.01;
@@ -12,7 +12,8 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
   const [events, setEvents] = useState<HighlightEvent[]>([]);
   const [coverage, setCoverage] = useState<Coverage[]>([]);
   const [busy, setBusy] = useState("");
-  const [reelStamp, setReelStamp] = useState(0);
+  // Changes when the reel on file changes, so the browser loads the new one.
+  const [reelStamp, setReelStamp] = useState(() => Date.now());
 
   const loadEvents = useCallback(async () => {
     const [found, report] = await Promise.all([api.getHighlights(id), api.getCoverage(id)]);
@@ -40,12 +41,15 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
       .catch((err) => fail(err, "Could not check the match."));
   });
 
-  async function act(label: string, fallback: string, work: () => Promise<void>) {
+  /** Resolves to true when the work went through. */
+  async function act(label: string, fallback: string, work: () => Promise<void>): Promise<boolean> {
     setBusy(label);
     try {
       await work();
+      return true;
     } catch (err) {
       fail(err, fallback);
+      return false;
     } finally {
       setBusy("");
     }
@@ -66,7 +70,11 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
     /** Make sure a moment has a clip, for opening it in the editor. */
     ensureClip: async (event: HighlightEvent): Promise<Clip | undefined> => {
       try {
-        return clipFor(event) ?? (await api.acceptHighlight(id, event.id));
+        const clip = clipFor(event) ?? (await api.acceptHighlight(id, event.id));
+        setProject((current) =>
+          current && !current.clips.some((row) => row.id === clip.id) ? { ...current, clips: [...current.clips, clip] } : current,
+        );
+        return clip;
       } catch (err) {
         fail(err, "Could not open that moment.");
         return undefined;
@@ -85,7 +93,31 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
         setProject({ ...project, share: "" });
       }),
 
-    /** Cut the chosen moments, join them in match order, and download the reel. */
+    /** Build the reel again after an edit: clips re-timed or re-worded, moved or taken out. */
+    rebuildReel: (order: string[], patches: Record<string, ClipPatch>) =>
+      act("Rebuilding the reel", "Could not rebuild the reel.", async () => {
+        for (const [clipId, patch] of Object.entries(patches)) {
+          if (order.includes(clipId)) await api.updateClip(id, clipId, patch);
+        }
+        await api.saveMergeOrder(id, order);
+        setProject(await api.exportMerge(id));
+        setReelStamp(Date.now());
+      }),
+
+    /** Lay a song under the reel where the page has put it. */
+    setMusic: (music: Music) =>
+      act("Adding the music", "Could not add the music.", async () => {
+        setProject(await api.setMusic(id, music));
+        setReelStamp(Date.now());
+      }),
+
+    clearMusic: () =>
+      act("Removing the music", "Could not remove the music.", async () => {
+        setProject(await api.clearMusic(id));
+        setReelStamp(Date.now());
+      }),
+
+    /** Cut the chosen moments, join them in match order, and download the reel. Its own page opens, where it is edited and given music. */
     buildReel: (chosen: HighlightEvent[]) =>
       act("Building the reel", "Could not build the reel.", async () => {
         let clips = project?.clips ?? [];

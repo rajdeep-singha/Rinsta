@@ -35,6 +35,12 @@ export type Project = {
   clips: Clip[];
   merge_ids: string[];
   merged: boolean;
+  /** Where each clip sits in the built reel. Empty until the reel is built. */
+  reel: ReelClip[];
+  reel_seconds: number;
+  music: Music | null;
+  /** True when the reel on file has the music in it. */
+  scored: boolean;
   highlights_status: HighlightsStatus;
   highlights_error: string;
   highlights_progress: number;
@@ -109,4 +115,35 @@ export type Share = {
   updated_at: string;
   reel: boolean;
   clips: { id: string; caption: string; seconds: number }[];
+};
+
+/** A place a song kicks in. strength is 1 for the song's strongest. */
+export type Hook = { t: number; strength: number };
+
+export type Song = {
+  id: string;
+  name: string;
+  duration: number;
+  /** Strongest first. Empty for a song that stays level. */
+  hooks: Hook[];
+  /** The song's loudness in a few hundred bars, each 0 to 1. */
+  shape: number[];
+};
+
+/** A song under the reel. offset is where in the song the reel begins; below zero, the song comes in late. */
+export type Music = {
+  song: string;
+  offset: number;
+  volume: number;
+  match_volume: number;
+  /** The clip whose shot the hook was put on. A rebuilt reel keeps the two together. */
+  pin: string;
+};
+
+export type ReelClip = {
+  id: string;
+  at: number;
+  seconds: number;
+  /** Where in the reel this clip's ball is played, when that is known. */
+  shot: number | null;
 };

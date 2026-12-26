@@ -8,9 +8,10 @@ const Shell = lazy(() => import("./components/layout/Shell"));
 const NewMatch = lazy(() => import("./pages/NewMatch"));
 const Matches = lazy(() => import("./pages/Matches"));
 const MatchPage = lazy(() => import("./pages/MatchPage"));
+const ReelPage = lazy(() => import("./pages/ReelPage"));
 const Desk = lazy(() => import("./pages/Desk"));
-
 const Watch = lazy(() => import("./pages/Watch"));
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
@@ -21,11 +22,12 @@ createRoot(document.getElementById("root")!).render(
             <Route index element={<NewMatch />} />
             <Route path="matches" element={<Matches />} />
             <Route path="match/:id" element={<MatchPage />} />
+            <Route path="match/:id/reel" element={<ReelPage />} />
             <Route path="desk" element={<Desk />} />
           </Route>
+          <Route path="/watch/:id" element={<Watch />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-          <Route path="/watch/:id" element={<Watch />} />
       </Suspense>
     </BrowserRouter>
   </StrictMode>,

@@ -83,6 +83,10 @@ STORE=r2 uv run python manage.py removeuser someone@gmail.com
 - `ALLOWED_EMAILS` on Render is an optional second list that works even if that file is missing.
 - How long matches are kept is `RETAIN_HOURS`.
 
+**Editing a built reel.** Under "Your reel" each moment can be moved, taken out, started or ended earlier or later in half-second steps, or reworded, and other moments added. Nothing is cut until "Rebuild the reel".
+
+**Music.** Songs belong to the site, not to one match. Add one with "Add a song" on a match page, or drop an mp3, m4a, aac, wav, ogg or flac file in `songs/` in the repo; it is taken in the next time a match page opens. Each song is listened to once (`cricreel/music.py`) for its hooks: the places it steps up in loudness and stays up, the drop or the first bar of a chorus. Picking a song puts its strongest hook on the first shot of the reel. From there choose another hook or shot, drag the song under the reel, or nudge it by a tenth of a second; the page plays the reel and the song together, so nothing is rendered until "Put the music in the reel". A reel rebuilt after an edit keeps the hook on the shot it was put on. The shot is known for clips that came from moments; for a clip cut by hand, pause on the shot and choose the playhead. In the bucket, songs live in `songs/`, beside `workspaces/`, so the clear-out of old matches leaves them alone.
+
 **Public pages.** A match with a built reel has a "Make public" button. It copies the reel and its clips to `public/<random id>/` in the bucket and gives a link, `/watch/<random id>`, that anyone can open without signing in. Only the reel and clips are reachable from it. The copy outlives the match's own 24 hours and is removed with "Make private" on the match, or "Take down" under Matches. The bucket's lifecycle rule must be limited to the `workspaces/` prefix, or it deletes public pages too.
 
 The switches are `STORE` (local or r2), `RUNNER` (local or modal) and `CRICREEL_READER` (vision on a Mac, rapid anywhere). Left alone, everything runs on one machine as before.
