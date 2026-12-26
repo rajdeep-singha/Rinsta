@@ -16,7 +16,8 @@ from cricreel.overlay.reader import read_bars
 from cricreel.run import tool_env
 from cricreel.video import probe
 
-VERSION = 2
+# Goes up when the bar is read differently, so a kept scan is read again.
+VERSION = 3
 BAR_FPS = 1
 PITCH_FPS = 2
 PITCH_W, PITCH_H = 48, 32

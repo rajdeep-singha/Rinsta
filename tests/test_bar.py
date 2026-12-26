@@ -82,3 +82,31 @@ def test_team_and_score_glued_by_a_space_are_split():
     ])
     assert (bar.runs, bar.wickets, bar.over) == (87, 2, "8.0")
     assert bar.team == "Mount_United_Cr..."
+
+
+def test_the_newer_bar_with_a_stroke_in_the_score_and_the_over_in_brackets():
+    # 1:40:00 of a match on the newer CricHeroes bar, as each reader returns it.
+    bar = parse_bar([
+        *lines([(0.11, "MOUNT VILLE XI"), (0.24, "184/8"), (0.37, "(16.2)"), (0.45, "CARAMELLY SMASHERS"),
+                (0.77, "C. R.: 11.27 PROJECTED SCORE: 225")], 0.38),
+        *lines([(0.04, "Harshit Baveja 0(0)*"), (0.18, "Harish 15(7)"), (0.31, "Deepak sharma 2-37"),
+                (0.79, "THIS OVER-")], 0.11),
+    ])
+    assert (bar.team, bar.runs, bar.wickets, bar.over) == ("MOUNT VILLE XI", 184, 8, "16.2")
+    assert [(b.name, b.runs, b.balls, b.striker) for b in bar.batters] == [
+        ("Harshit Baveja", 0, 0, True), ("Harish", 15, 7, False)]
+    assert (bar.bowler.name, bar.bowler.wickets, bar.bowler.runs, bar.bowler.overs) == ("Deepak sharma", 2, 37, "")
+
+    stroke_lost = parse_bar([
+        *lines([(0.11, "MOUNT VILLE XI"), (0.25, "184 8"), (0.37, "(16.2)"), (0.45, "CARAMELLY SMASHERS")], 0.37),
+    ])
+    assert (stroke_lost.team, stroke_lost.runs, stroke_lost.wickets, stroke_lost.over) == ("MOUNT VILLE XI", 184, 8, "16.2")
+
+    between_balls = parse_bar([
+        *lines([(0.07, "CARAMELLY SMASHERS"), (0.24, "135/2"), (0.36, "(12.4)"), (0.44, "MOUNTVILLEXI"),
+                (0.70, "C.R.:10.66 R.R.R: 8.73 D64 RUNS IN 44 BALLS"), (0.98, "NE")], 0.33),
+        *lines([(0.38, "MATCH BOUNDARIES: FOURS: 36 SIXES: 11 EXTRAS: 0")], 0.09),
+    ])
+    assert (between_balls.team, between_balls.runs, between_balls.wickets, between_balls.over) == (
+        "CARAMELLY SMASHERS", 135, 2, "12.4")
+    assert between_balls.batters == [] and between_balls.bowler is None

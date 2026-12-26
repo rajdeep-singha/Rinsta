@@ -3,12 +3,17 @@
 The reader returns each word with a position. The upper band of the bar is the
 score and the over. The lower band is the two batters and the bowler. A name
 and its figures sometimes come back as one word and sometimes as two.
+
+CricHeroes has two bars. The older one writes "162-4", "17.1" and gives the
+bowler his overs, "0-5(1.1)". The newer one writes "184/8", "(16.2)" and gives
+the bowler only "2-37". Both are read here.
 """
 from dataclasses import asdict, dataclass, field
 import re
 
-SCORE = re.compile(r"\b(\d{1,3})-(\d{1,2})\b")
-OVER = re.compile(r"^\d{1,2}\.\d$")
+# One reader drops the stroke of the newer bar: "184 8".
+SCORE = re.compile(r"(\d{1,3})[-/ ](\d{1,2})")
+OVER = re.compile(r"\(?(\d{1,2}\.\d)\)?")
 SKIP = re.compile(r"^(OV\.?|CRR:?|RRR:?|PROJECTED|SCORE:?|NEED|TARGET|VS|IN)$", re.I)
 
 
@@ -69,7 +74,7 @@ def _explode(lines):
     for line in lines:
         parts = [part.strip() for part in line.text.split("|") if part.strip()]
         # ...or with only a space: 'Mount_... 87-2'.
-        glued = re.fullmatch(r"(.*[^\d\s-])\s+(\d{1,3}-\d{1,2})", parts[0]) if len(parts) == 1 else None
+        glued = re.fullmatch(r"(.*[^\d\s/-])\s+(\d{1,3}[-/]\d{1,2})", parts[0]) if len(parts) == 1 else None
         if glued:
             parts = [glued.group(1).strip(), glued.group(2)]
         if len(parts) == 1:
@@ -91,6 +96,10 @@ def _piece(text):
     bat = re.search(r"(\d+)\((\d+)\)?(\*?)$", text)
     if bat and (bat.start() == 0 or text[bat.start() - 1] == " "):
         return "bat", text[:bat.start()].strip(" ."), bat
+    # The newer bar gives the bowler no overs: "Deepak sharma 2-37".
+    bare = re.search(r"(\d{1,2})-(\d{1,3})()$", text)
+    if bare and (bare.start() == 0 or text[bare.start() - 1] == " "):
+        return "bowl", text[:bare.start()].strip(" ."), bare
     return "word", text, None
 
 
@@ -132,7 +141,7 @@ def _top(lines):
         if SCORE.fullmatch(text) or text.upper().startswith(("CRR", "RRR", "PROJECTED", "NEED", "TARGET", "VS")):
             continue
         if OVER.fullmatch(text) and not over:
-            over = text
+            over = OVER.fullmatch(text).group(1)
             continue
         if score_x is not None and line.x < score_x and not SKIP.match(text):
             team.append(text)
