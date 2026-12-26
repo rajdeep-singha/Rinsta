@@ -366,6 +366,14 @@ def load(project_id):
     return data
 
 
+def people_of(project_id):
+    """The emails of everyone who opened this match."""
+    data = _read(_project_file(project_id), None)
+    if not data:
+        raise KeyError(project_id)
+    return data.get("users", [])
+
+
 def _save_project(data):
     clips = data.pop("clips", None)
     _write(WORKSPACES / data["id"] / "project.json", data)

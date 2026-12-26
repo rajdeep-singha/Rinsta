@@ -77,7 +77,7 @@ STORE=r2 uv run python manage.py users
 STORE=r2 uv run python manage.py removeuser someone@gmail.com
 ```
 
-- An admin sees every match and who opened it. Everyone else sees only the matches they opened.
+- An admin sees every match and who opened it. Everyone else sees only the matches they opened. This holds for the address as well as the list: a match someone else opened answers as not found, for its page, its video, its clips and its reel. Pasting the same YouTube link is opening it too, so two people who paste one link share that match.
 - The site picks a change up within half a minute.
 - The list is `config/users.json` in the bucket. The bucket's lifecycle rule must be limited to the `workspaces/` prefix, or it deletes the list.
 - `ALLOWED_EMAILS` on Render is an optional second list that works even if that file is missing.

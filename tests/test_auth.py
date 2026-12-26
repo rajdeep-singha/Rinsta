@@ -48,12 +48,15 @@ def test_an_email_taken_off_the_list_loses_access(on, monkeypatch):
 
 
 def test_a_ticket_opens_reads_only(on):
-    ticket = auth.make_ticket()
-    assert auth.require(Req("GET", ticket), "") == ""
+    ticket = auth.make_ticket("captain@example.com")
+    assert auth.require(Req("GET", ticket), "") == "captain@example.com"   # it names the person
     with pytest.raises(HTTPException):
         auth.require(Req("POST", ticket), "")
     with pytest.raises(HTTPException):
-        auth.require(Req("GET", auth.make_ticket(now=time.time() - auth.TICKET_SECONDS - 5)), "")
+        auth.require(Req("GET", auth.make_ticket("captain@example.com", now=time.time() - auth.TICKET_SECONDS - 5)), "")
+    for nobody in (auth.make_ticket(), auth.make_ticket("stranger@example.com")):
+        with pytest.raises(HTTPException):
+            auth.require(Req("GET", nobody), "")
 
 
 def test_the_access_list_lets_people_in_and_out_without_a_restart(on, monkeypatch, tmp_path):
@@ -86,3 +89,62 @@ def test_an_admin_is_marked_in_the_list_or_named_on_the_server(on, monkeypatch, 
     assert not auth.is_admin("bowler@example.com")
     assert not auth.is_admin("stranger@example.com")
     assert auth.name_of("bowler@example.com") == "Bowler"
+
+
+def test_a_match_is_open_only_to_the_people_who_opened_it_and_to_admins(on, monkeypatch, tmp_path):
+    from api import files, main, store
+    monkeypatch.setattr(files, "WORKSPACES", tmp_path)
+    monkeypatch.setattr(store, "WORKSPACES", tmp_path)
+    monkeypatch.setattr(auth, "_users", {"at": time.time() + 3600, "data": {
+        "player@example.com": {"name": "Player"}, "other@example.com": {"name": "Other"}}})
+    store._blank("theirs", "Match", "upload", user="player@example.com")
+
+    class At:
+        def __init__(self, project_id=None):
+            self.path_params = {"project_id": project_id} if project_id else {}
+
+    main.member(At("theirs"), "player@example.com")
+    main.member(At("theirs"), "captain@example.com")        # an admin
+    main.member(At(), "other@example.com")                  # not a match route
+    for project_id in ("theirs", "nosuchmatch"):
+        with pytest.raises(HTTPException) as err:
+            main.member(At(project_id), "other@example.com")
+        assert err.value.status_code == 404
+    # pasting the same link is opening it too
+    store._join("theirs", "other@example.com")
+    main.member(At("theirs"), "other@example.com")
+    assert [row["id"] for row in main.list_projects("other@example.com")] == ["theirs"]
+    # every match route goes through the check
+    routes = [route for route in main.api.routes if "{project_id}" in route.path]
+    assert routes and all(main.member in [dep.call for dep in route.dependant.dependencies] for route in routes)
+
+    # and through the real app: by token, and by the ticket a video tag carries
+    def status(path, email, ticket=False):
+        import asyncio
+        sent = []
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+            "path": path, "raw_path": path.encode(), "root_path": "", "server": ("test", 80), "client": ("test", 1),
+            "query_string": f"ticket={auth.make_ticket(email)}".encode() if ticket else b"",
+            "headers": [] if ticket else [(b"authorization", f"Bearer {auth.make_token(email)}".encode())],
+        }
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        asyncio.run(main.app(scope, receive, send))
+        return sent[0]["status"]
+
+    store._blank("private", "Match", "upload", user="player@example.com")
+    assert status("/api/projects/private", "player@example.com") == 200
+    assert status("/api/projects/private", "captain@example.com") == 200
+    assert status("/api/projects/private", "other@example.com") == 404
+    assert status("/api/projects/private/highlights", "other@example.com") == 404
+    assert status("/api/projects/private/highlights", "other@example.com", ticket=True) == 404
+    assert status("/api/projects/private/highlights", "player@example.com", ticket=True) == 200
+
+    monkeypatch.setattr(auth, "ENABLED", False)
+    main.member(At("theirs"), "")                           # one machine, no sign-in: all open

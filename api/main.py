@@ -1,5 +1,5 @@
 """Highlight desk: load a video, keep a clip, download a vertical cut."""
-from fastapi import APIRouter, Body, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
@@ -26,8 +26,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-# Everything about a match needs a signed-in person when sign-in is on.
-api = APIRouter(dependencies=[Depends(auth.require)])
+def member(request: Request, email: str = Depends(auth.require)):
+    """With sign-in on, a match is open to the people who opened it and to admins.
+
+    To anyone else it does not exist: knowing a match's id, which for a YouTube
+    match is the video's id, opens nothing.
+    """
+    project_id = request.path_params.get("project_id")
+    if not project_id or not auth.ENABLED or auth.is_admin(email):
+        return
+    try:
+        people = store.people_of(project_id)
+    except KeyError:
+        people = []
+    if email not in people:
+        raise HTTPException(404, "No project with that id.")
+
+
+# Everything about a match needs a signed-in person when sign-in is on, and one who opened that match.
+api = APIRouter(dependencies=[Depends(auth.require), Depends(member)])
 
 
 def _send(path, media_type, filename=None, cache=False):
@@ -64,7 +81,7 @@ def login_google(credential: str = Body("", embed=True)):
 
 @app.get("/api/me")
 def me(email: str = Depends(auth.require)):
-    return {"email": email, "ticket": auth.make_ticket() if auth.ENABLED else "", "admin": auth.is_admin(email)}
+    return {"email": email, "ticket": auth.make_ticket(email) if auth.ENABLED else "", "admin": auth.is_admin(email)}
 
 
 def _own(row, email):

@@ -8,7 +8,8 @@ fixed list that works even when that file is missing.
 With no GOOGLE_CLIENT_ID there is no sign-in at all, which is how it runs on
 one machine. A signed-in browser holds a token and sends it as a bearer. Video
 and image tags cannot send headers, so their addresses carry a short-lived
-ticket that names nobody.
+ticket instead. It names the person, so it opens only what they may see, and
+it only reads.
 """
 import base64
 import hashlib
@@ -80,14 +81,25 @@ def read_token(token):
     return email if allowed(email) else None
 
 
-def make_ticket(now=None):
+def make_ticket(email="", now=None):
     exp = int((now or time.time()) + TICKET_SECONDS)
-    return f"{exp}.{_sign(f'ticket:{exp}')}"
+    who = base64.urlsafe_b64encode(email.encode()).decode()
+    return f"{exp}.{who}.{_sign(f'ticket:{exp}:{who}')}"
 
 
-def good_ticket(ticket):
-    exp, _, sig = (ticket or "").partition(".")
-    return exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(_sign(f"ticket:{exp}"), sig)
+def read_ticket(ticket):
+    """The email a ticket was made for, or None if it is forged, expired or no longer allowed."""
+    parts = (ticket or "").split(".")
+    if len(parts) != 3:
+        return None
+    exp, who, sig = parts
+    if not exp.isdigit() or int(exp) < time.time() or not hmac.compare_digest(_sign(f"ticket:{exp}:{who}"), sig):
+        return None
+    try:
+        email = base64.urlsafe_b64decode(who.encode()).decode()
+    except ValueError:
+        return None
+    return email if allowed(email) else None
 
 
 def require(request: Request, authorization: str = Header(default="")):
@@ -97,8 +109,10 @@ def require(request: Request, authorization: str = Header(default="")):
     email = read_token(authorization.removeprefix("Bearer ").strip())
     if email:
         return email
-    if request.method == "GET" and good_ticket(request.query_params.get("ticket", "")):
-        return ""
+    if request.method == "GET":
+        email = read_ticket(request.query_params.get("ticket", ""))
+        if email:
+            return email
     raise HTTPException(401, "Sign in first.")
 
 
@@ -118,5 +132,5 @@ def sign_in(credential):
     email = str(info.get("email") or "").strip().lower()
     if not info.get("email_verified") or not allowed(email):
         raise HTTPException(403, "That account has not been given access.")
-    return {"token": make_token(email), "ticket": make_ticket(), "email": email, "name": info.get("name") or "",
+    return {"token": make_token(email), "ticket": make_ticket(email), "email": email, "name": info.get("name") or "",
             "admin": is_admin(email)}
