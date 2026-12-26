@@ -74,6 +74,17 @@ export default function ReelPage() {
           onClear={match.clearMusic}
           fail={fail}
         />
+      ) : project.merged ? (
+        // A reel built before music existed has no record of where its shots are.
+        <Panel>
+          <h2>Music</h2>
+          <p>This reel was built before music could be added. Build it once more and the songs appear here.</p>
+          <div className="row" style={{ marginTop: 16 }}>
+            <button type="button" className="btn" disabled={!!match.busy} onClick={() => match.rebuildReel(project.merge_ids, {})}>
+              {match.busy === "Rebuilding the reel" ? (<><Spinner />Rebuilding</>) : "Rebuild the reel"}
+            </button>
+          </div>
+        </Panel>
       ) : null}
 
       {project.status === "ready" && (project.share || project.merged) ? (
