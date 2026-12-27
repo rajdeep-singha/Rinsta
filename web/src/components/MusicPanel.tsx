@@ -121,20 +121,22 @@ export default function MusicPanel({
   }
 
   // ---- hearing it: the reel's own video, and the song kept in step beside it ----
-  const live = useRef({ offset, volume, matchVolume, duration: song?.duration ?? 0 });
-  live.current = { offset, volume, matchVolume, duration: song?.duration ?? 0 };
+  const live = useRef({ offset, volume, matchVolume, length, duration: song?.duration ?? 0 });
+  live.current = { offset, volume, matchVolume, length, duration: song?.duration ?? 0 };
 
   function sync() {
     const video = videoRef.current;
     const audio = audioRef.current;
     if (!video) return;
     setNow(video.currentTime);
-    video.volume = live.current.matchVolume;
+    // After the last clip comes the end card: its voice is heard as it is, and no song plays under it.
+    const card = video.currentTime >= live.current.length;
+    video.volume = card ? 1 : live.current.matchVolume;
     if (!audio || !live.current.duration) return;
     audio.volume = Math.min(1, live.current.volume);
     const want = live.current.offset + video.currentTime;
     const target = want >= 0 ? want % live.current.duration : 0;
-    const playing = !video.paused && !video.ended && want >= 0;
+    const playing = !video.paused && !video.ended && want >= 0 && !card;
     if (Math.abs(audio.currentTime - target) > (playing ? 0.2 : 0.03)) audio.currentTime = target;
     if (playing && audio.paused) audio.play().catch(() => undefined);
     if (!playing && !audio.paused) audio.pause();

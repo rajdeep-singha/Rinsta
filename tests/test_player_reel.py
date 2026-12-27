@@ -101,7 +101,9 @@ def test_a_players_reel_is_cut_joined_and_given_its_song_in_one_go(desk):
     # the song's strongest hook is on that first shot
     assert made["music"]["pin"] == first["id"] and abs(made["music"]["offset"] - (hook - first["shot"])) < 0.02
     reel, bare = store.merge_path(pid), store.merge_path(pid, clean=True)
-    assert reel.name == "reel.mp4" and abs(media.probe(reel)["duration"] - 2.0) < 0.2
+    # two seconds of cricket, then the end card
+    assert reel.name == "reel.mp4" and abs(media.probe(reel)["duration"] - 2.0 - media.OUTRO_SECONDS) < 0.2
+    assert abs(made["reel_seconds"] - 2.0) < 0.1
     assert _level(reel, 0.1, 0.3) - _level(bare, 0.1, 0.3) < 1                # before the shot the song is quiet
     assert _level(reel, 0.7, 0.4) - _level(bare, 0.7, 0.4) > 2                # from the shot on it is the louder of the two
 

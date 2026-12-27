@@ -369,6 +369,8 @@ def _merge_state(project_id, clips=None):
         "layout": data.get("layout") or [],
         "music": data.get("music") or None,
         "scored": merged and bool(data.get("scored")) and bool(data.get("music")),
+        # Seconds of end card after the last clip. No song plays under it.
+        "outro": float(data.get("outro") or 0) if merged else 0.0,
     }
 
 
@@ -787,7 +789,8 @@ def _export_merge(project_id):
             _export_clip(project_id, clip_id)
         paths.append(export_file)
     dest = folder_for(project_id) / "exports" / "merge.mp4"
-    media.merge_vertical(paths, dest, mark=config.WATERMARK)
+    outro = media.OUTRO_SECONDS if config.WATERMARK else 0.0
+    media.merge_vertical(paths, dest, mark=config.WATERMARK, outro=outro)
     files.publish(dest, "video/mp4")
     layout = _layout(project_id, clip_ids, paths)
     with LOCK:
@@ -800,6 +803,7 @@ def _export_merge(project_id):
                 music["offset"] = round(music["offset"] + was - now, 3)
         _write(_merge_file(project_id), {
             "clip_ids": clip_ids, "merged": True, "layout": layout, "music": music, "scored": False,
+            "outro": outro,
         })
     if music:
         try:
@@ -890,7 +894,8 @@ def _score_reel(project_id):
         raise ValueError("That song is not in the library any more.")
     dest = exports / "reel.mp4"
     media.add_music(exports / "merge.mp4", song_file(music["song"]), dest,
-                    offset=music["offset"], volume=music["volume"], match_volume=music["match_volume"])
+                    offset=music["offset"], volume=music["volume"], match_volume=music["match_volume"],
+                    tail=state["outro"])
     files.publish(dest, "video/mp4")
     with LOCK:
         state = _merge_state(project_id, load(project_id)["clips"])

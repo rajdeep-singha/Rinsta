@@ -218,6 +218,33 @@ def write_mark_png(text, dest):
     return dest
 
 
+# A built reel ends on a card: the mark's word on a dark ground, and a voice saying "Made with Rinsta".
+# The voice is a recording in the repo. Put another file in its place to change it; with no file the card is silent.
+OUTRO_SECONDS = 2.5
+OUTRO_VOICE = config.ROOT / "assets" / "made-with-rinsta.m4a"
+OUTRO_VOICE_AT = 0.4   # the card is up for this long before the voice
+
+
+def write_outro_png(text, dest):
+    """The reel's last card: 'made with' over the mark's word, in the middle of a dark ground."""
+    dest = Path(dest)
+    image = Image.new("RGB", (1080, 1920), (11, 12, 16))
+    draw = ImageDraw.Draw(image)
+
+    def line(words, font, gap, y, fill):
+        width = sum(draw.textlength(letter, font=font) for letter in words) + gap * max(len(words) - 1, 0)
+        x = (1080 - width) / 2
+        for letter in words:
+            draw.text((x, y), letter, font=font, fill=fill)
+            x += draw.textlength(letter, font=font) + gap
+
+    line("MADE WITH", _font(44, "classic"), 10, 800, (170, 174, 184))
+    line((text or "").strip().upper(), _font(150, "classic"), 22, 880, (255, 255, 255))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    image.save(dest)
+    return dest
+
+
 def export_vertical(src, dest, start, end, caption="", caption_position="bottom",
                     caption_style="classic", person="", effect="none", song=None, x=0.5):
     """x is where across the wide picture the tall cut is taken: 0 hard left, 0.5 the middle, 1 hard right."""
@@ -295,34 +322,40 @@ def _has_audio(path):
 _STEREO = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
 
 
-def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0):
+def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0, tail=0.0):
     """Lay a song under a finished reel. The picture is copied, not cut again.
 
     offset is where in the song the reel begins. Below zero, the reel runs for
     that long before the song comes in. A song shorter than the reel goes round
-    again, and it fades out under the last moment.
+    again, and it fades out under the last moment. tail is the end card's
+    seconds: the song is gone by then, and the card's voice is left as it is.
     """
     video, song, dest = Path(video), Path(song), Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    seconds = probe(video)["duration"]
+    whole = probe(video)["duration"]
+    tail = min(max(0.0, tail), whole / 2)
+    seconds = whole - tail
     cmd = ["ffmpeg", "-y", "-i", str(video), "-stream_loop", "-1"]
     if offset > 0:
         cmd += ["-ss", f"{offset:.3f}"]
     cmd += ["-i", str(song)]
     fade = min(1.5, seconds / 4)
-    chain = f"[1:a]{_STEREO},volume={max(0.0, volume):.2f}"
+    # A song that goes round again starts its clock again too. Counting its samples gives it one clock,
+    # so it is cut and faded where the reel ends and not a lap later.
+    chain = f"[1:a]{_STEREO},asetpts=N/SR/TB,volume={max(0.0, volume):.2f}"
     if offset < 0:
         chain += f",adelay={int(round(-offset * 1000))}:all=1"
     chain += f",atrim=0:{seconds:.3f},afade=t=out:st={seconds - fade:.3f}:d={fade:.3f}"
-    if match_volume > 0 and _has_audio(video):
-        chain += (f"[song];[0:a]{_STEREO},volume={match_volume:.2f}[game];"
+    if (match_volume > 0 or tail) and _has_audio(video):
+        level = f"volume='if(lt(t,{seconds:.3f}),{match_volume:.2f},1)':eval=frame" if tail else f"volume={match_volume:.2f}"
+        chain += (f"[song];[0:a]{_STEREO},{level}[game];"
                   f"[game][song]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]")
     else:
         chain += ",alimiter=limit=0.95[a]"
     cmd += [
         "-filter_complex", chain, "-map", "0:v", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-        "-t", f"{seconds:.3f}", "-movflags", "+faststart", str(dest),
+        "-t", f"{whole:.3f}", "-movflags", "+faststart", str(dest),
     ]
     proc = run(cmd, capture_output=True, text=True)
     if proc.returncode != 0 or not dest.exists():
@@ -330,8 +363,11 @@ def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0):
     return dest
 
 
-def merge_vertical(paths, dest, mark=""):
-    """Join the clips into one reel. mark is a word to put in its corner, on every frame."""
+def merge_vertical(paths, dest, mark="", outro=0.0):
+    """Join the clips into one reel. mark is a word to put in its corner, on every frame.
+
+    outro is how many seconds of end card to add after the last clip: the mark's word, and the voice.
+    """
     paths = [Path(path) for path in paths]
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -373,15 +409,29 @@ def merge_vertical(paths, dest, mark=""):
             next_input += 1
         concat_in.append(f"[v{i}][a{i}]")
 
-    mark_png = dest.with_suffix(".mark.png")
+    mark_png, outro_png = dest.with_suffix(".mark.png"), dest.with_suffix(".outro.png")
+    ends = bool((mark or "").strip()) and outro > 0
+    picture, sound = ("[body]", "[bodya]") if ends else ("[v]", "[a]")
     if (mark or "").strip():
         write_mark_png(mark, mark_png)
         cmd += ["-i", str(mark_png)]
         # One still picture: the overlay holds its last frame for the whole reel.
-        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[joined][a]")
-        filters.append(f"[joined][{next_input}:v]overlay=0:0,format=yuv420p[v]")
+        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[joined]{sound}")
+        filters.append(f"[joined][{next_input}:v]overlay=0:0,format=yuv420p{picture}")
+        next_input += 1
     else:
-        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[v][a]")
+        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1{picture}{sound}")
+    if ends:
+        write_outro_png(mark, outro_png)
+        cmd += ["-loop", "1", "-framerate", "30", "-t", f"{outro:.3f}", "-i", str(outro_png)]
+        filters.append(f"[{next_input}:v]scale=1080:1920,setsar=1,fps=30,format=yuv420p,fade=t=in:st=0:d=0.3[endv]")
+        if OUTRO_VOICE.exists():
+            cmd += ["-i", str(OUTRO_VOICE)]
+            filters.append(f"[{next_input + 1}:a]{_STEREO},adelay={int(OUTRO_VOICE_AT * 1000)}:all=1,apad,atrim=0:{outro:.3f}[enda]")
+        else:
+            cmd += ["-f", "lavfi", "-t", f"{outro:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+            filters.append(f"[{next_input + 1}:a]{_STEREO}[enda]")
+        filters.append("[body][bodya][endv][enda]concat=n=2:v=1:a=1[v][a]")
     cmd += [
         "-filter_complex", ";".join(filters),
         "-map", "[v]", "-map", "[a]",
@@ -391,6 +441,7 @@ def merge_vertical(paths, dest, mark=""):
     ]
     proc = run(cmd, capture_output=True, text=True)
     mark_png.unlink(missing_ok=True)
+    outro_png.unlink(missing_ok=True)
     if proc.returncode != 0 or not dest.exists():
         raise MediaError("Could not merge those clips.")
     return dest
