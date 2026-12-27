@@ -15,7 +15,7 @@ export default function Shell() {
     <div className="shell">
       <header className="shell-head">
         <div>
-          <Link to="/" aria-label="Cricreel home">
+          <Link to="/" aria-label="Rinsta home">
             <Logo />
           </Link>
           {gate.state === "in" ? (

@@ -36,10 +36,23 @@ def test_the_card_comes_after_the_last_clip_with_the_word_in_its_middle(tmp_path
     assert not (tmp_path / "ended.outro.png").exists()
 
     card = _still(ended, cricket + CARD - 0.5)
-    assert card[:700].mean() < 25 and card[1200:].mean() < 25          # a dark ground above and below
-    assert card[880:1040, 150:930].max() > 220                         # the word, white, in the middle
+    assert card[:600].mean() < 25 and card[1250:].mean() < 25          # a dark ground above and below
+    assert card[750:1210, 310:770].max() > 220                         # the logo's white letters in the middle
+    assert card[750:1210, :300].max() < 60 and card[750:1210, 780:].max() < 60     # and nothing beside it
     assert card[300:420, 700:1080].max() < 60                          # nothing in the corner of the card
     assert np.abs(_still(ended, 1.0) - _still(bare, 1.0)).max() < 12   # and nothing written over the cricket before it
+
+
+def test_the_card_draws_the_logo_for_rinsta_and_writes_any_other_word_out(tmp_path, monkeypatch):
+    def card(word):
+        return np.asarray(Image.open(media.write_outro_png(word, tmp_path / f"{word}.png")).convert("L"), dtype=float)
+    assert media.OUTRO_LOGO.exists()
+    logo, other = card("rinsta"), card("Gully")
+    assert logo[1090:1200, 480:600].max() > 220 and other[1090:1200, 480:600].max() < 60    # the S at the foot of the ring
+    assert other[880:1040, 150:930].max() > 220 and other[880:1040, :120].max() < 60    # the word, written across the middle
+    monkeypatch.setattr(media, "OUTRO_LOGO", tmp_path / "nothing.png")
+    plain = card("RINSTA")                                                              # no logo file: the word is written
+    assert plain[880:1040, 150:930].max() > 220 and plain[1090:1200, 480:600].max() < 60
 
 
 def test_the_voice_is_heard_on_the_card_and_a_missing_recording_leaves_it_silent(tmp_path, monkeypatch):

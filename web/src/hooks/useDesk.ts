@@ -260,7 +260,7 @@ export function useDesk() {
         setProject(await api.exportMerge(project.id));
         const stamp = Date.now();
         setMergeStamp(stamp);
-        saveFile(api.mergeVideoUrl(project.id, stamp), "cricreel-merge.mp4");
+        saveFile(api.mergeVideoUrl(project.id, stamp), "rinsta-reel.mp4");
       }),
 
     attachScorecard: (source: string | File) =>

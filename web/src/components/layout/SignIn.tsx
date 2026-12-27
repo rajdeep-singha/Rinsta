@@ -77,12 +77,8 @@ export default function SignIn({
   return (
     <div className="signin">
       <section className="signin-card">
-        <i className="signin-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M8.5 6.8v10.4c0 .8.9 1.3 1.6.9l8.2-5.2c.6-.4.6-1.4 0-1.8L10.1 5.9c-.7-.4-1.6.1-1.6.9z" />
-          </svg>
-        </i>
-        <h1>Sign in to Cricreel</h1>
+        <img className="signin-mark" src="/logo.png" alt="" width={64} height={64} />
+        <h1>Sign in to Rinsta</h1>
         <p>Every out, six and four from a match, checked against the scorecard and cut into a reel.</p>
         {error ? <p className="note err" role="alert">{error}</p> : null}
         {failed ? (

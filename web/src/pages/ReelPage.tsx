@@ -41,7 +41,7 @@ export default function ReelPage() {
                 Vertical, a few seconds for each moment{project.scored ? ", with the music under it" : ""}. Edit it here, then rebuild.
               </p>
             </div>
-            <a className="btn sm" href={api.mergeVideoUrl(id, match.reelStamp)} download="cricreel-reel.mp4">Download</a>
+            <a className="btn sm" href={api.mergeVideoUrl(id, match.reelStamp)} download="rinsta-reel.mp4">Download</a>
           </div>
           <div className="reel-desk">
             <video className="reel-out" key={match.reelStamp} src={api.mergeVideoUrl(id, match.reelStamp)} controls playsInline preload="metadata" />

@@ -204,13 +204,15 @@ def write_caption_png(text, position, dest, style="classic", person=""):
 OUTRO_SECONDS = 2.5
 OUTRO_VOICE = config.ROOT / "assets" / "made-with-rinsta.m4a"
 OUTRO_VOICE_AT = 0.4   # the card is up for this long before the voice
+OUTRO_LOGO = config.ROOT / "assets" / "rinsta-logo.png"   # drawn for the word RINSTA; any other word is written out
 
 
 def write_outro_png(text, dest):
-    """The reel's last card: 'made with' over one word, in the middle of a dark ground."""
+    """The reel's last card: 'made with' over the logo, or over the word when it is not RINSTA, on a dark ground."""
     dest = Path(dest)
     image = Image.new("RGB", (1080, 1920), (11, 12, 16))
     draw = ImageDraw.Draw(image)
+    word = (text or "").strip().upper()
 
     def line(words, font, gap, y, fill):
         width = sum(draw.textlength(letter, font=font) for letter in words) + gap * max(len(words) - 1, 0)
@@ -219,8 +221,13 @@ def write_outro_png(text, dest):
             draw.text((x, y), letter, font=font, fill=fill)
             x += draw.textlength(letter, font=font) + gap
 
-    line("MADE WITH", _font(44, "classic"), 10, 800, (170, 174, 184))
-    line((text or "").strip().upper(), _font(150, "classic"), 22, 880, (255, 255, 255))
+    if word == "RINSTA" and OUTRO_LOGO.exists():
+        logo = Image.open(OUTRO_LOGO).convert("RGBA").resize((460, 460), Image.LANCZOS)
+        line("MADE WITH", _font(44, "classic"), 10, 650, (170, 174, 184))
+        image.paste(logo, (310, 750), logo)
+    else:
+        line("MADE WITH", _font(44, "classic"), 10, 800, (170, 174, 184))
+        line(word, _font(150, "classic"), 22, 880, (255, 255, 255))
     dest.parent.mkdir(parents=True, exist_ok=True)
     image.save(dest)
     return dest

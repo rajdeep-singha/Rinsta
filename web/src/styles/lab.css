@@ -55,8 +55,7 @@
 .lab-link.mint { color: var(--mint); }
 
 .lab-logo { left: 50%; top: 0.6%; transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; color: var(--txt); text-decoration: none; }
-.lab-logo svg { width: max(20px, 2.2vw); height: auto; }
-.lab-logo span { font-size: max(8px, 0.62vw); letter-spacing: 0.12em; }
+.lab-logo img { width: max(34px, 3vw); height: auto; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--txt) 22%, transparent); }
 
 .lab-title {
   position: fixed;

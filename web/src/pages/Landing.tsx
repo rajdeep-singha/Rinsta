@@ -23,12 +23,12 @@ export default function Landing() {
     <GalleryStage items={SHOTS} grid={grid} index={index} onCenter={setIndex} onOpen={setOpen}>
       <Chrome
         nav={[
-          { label: "Cricreel", onClick: () => say("Match link in · reel out") },
+          { label: "Rinsta", onClick: () => say("Match link in · reel out") },
           { label: grid ? "Strip" : "List/Grid", onClick: () => setGrid((on) => !on) },
           { label: "How", onClick: () => say("Scorecard says what · score bar says when") },
           { label: "Launch app", to: "/app", mint: true },
         ]}
-        foot={["Every out, six and four", "Cricreel", "©2026"]}
+        foot={["Every out, six and four", "Rinsta", "©2026"]}
       />
       <div className={grid ? "lab-action hidden" : "lab-action"}>
         <Link to="/app" className="lab-btn">
@@ -51,7 +51,7 @@ export default function Landing() {
             <p className="eyebrow">Sample {shot.id}</p>
             <h2>{shot.title}</h2>
             <p>
-              Paste a YouTube link of a match scored on CricHeroes. Cricreel reads the score bar, checks every out,
+              Paste a YouTube link of a match scored on CricHeroes. Rinsta reads the score bar, checks every out,
               six and four against the scorecard, and cuts the ones you tick into a vertical reel.
             </p>
             <div className="lab-row">

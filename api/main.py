@@ -20,7 +20,7 @@ from api.schemas import (
     Song,
 )
 
-app = FastAPI(title="Cricreel")
+app = FastAPI(title="Rinsta")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
@@ -122,7 +122,7 @@ def public_video(share_id: str, name: str, download: int = 0):
         path = store.share_file(share_id, name)
     except KeyError:
         raise HTTPException(404, "That video is not on this page.")
-    return _send(path, "video/mp4", filename=f"cricreel-{name}.mp4" if download else None, cache=True)
+    return _send(path, "video/mp4", filename=f"rinsta-{name}.mp4" if download else None, cache=True)
 
 
 @api.get("/api/shares")
@@ -365,7 +365,7 @@ def download_merge(project_id: str, clean: int = 0):
         path = store.merge_path(project_id, clean=bool(clean))
     except KeyError:
         raise HTTPException(404, "Merge those clips first.")
-    return _send(path, "video/mp4", "cricreel-merge.mp4")
+    return _send(path, "video/mp4", "rinsta-reel.mp4")
 
 
 @api.put("/api/projects/{project_id}/music", response_model=Project)

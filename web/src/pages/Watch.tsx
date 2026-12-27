@@ -19,14 +19,14 @@ export default function Watch() {
 
   const title = page?.title.split("|")[0].trim() || "Match";
   useEffect(() => {
-    if (page) document.title = `${title} · Cricreel`;
+    if (page) document.title = `${title} · Rinsta`;
   }, [page, title]);
 
   return (
     <div className="shell">
       <header className="shell-head">
         <div>
-          <Link to="/" aria-label="Cricreel home"><Logo /></Link>
+          <Link to="/" aria-label="Rinsta home"><Logo /></Link>
         </div>
       </header>
       <main className="shell-main">

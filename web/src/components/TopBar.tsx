@@ -21,7 +21,7 @@ export default function TopBar({ busy, onLink, onFile }: TopBarProps) {
     <header className="topbar">
       <div className="brand">
         <a href="/">
-          <strong>Cricreel</strong>
+          <strong>Rinsta</strong>
         </a>
         <span>Clip desk</span>
       </div>
