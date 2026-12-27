@@ -2,6 +2,26 @@
 from pydantic import BaseModel, Field
 
 
+class ReelPlan(BaseModel):
+    """A player's reel, made in one go from the moments found.
+
+    role: batting is the sixes and fours they hit, bowling the wickets they took.
+    seconds is how long the reel may be, 0 for every moment; song is one from the library, or none.
+    """
+    player: str = ""
+    role: str = "both"
+    seconds: float = Field(default=0, ge=0, le=600)
+    song: str = ""
+
+
+class AutoReel(BaseModel):
+    """A player's reel being made in one go. status: running, done or failed."""
+    status: str
+    step: str = ""      # cutting or music, while it runs
+    error: str = ""
+    plan: ReelPlan = ReelPlan()
+
+
 class ProjectCreateUrl(BaseModel):
     url: str
 
@@ -129,3 +149,4 @@ class Project(BaseModel):
     scorecard: str = ""
     user_name: str = ""
     share: str = ""
+    auto: AutoReel | None = None

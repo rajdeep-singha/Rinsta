@@ -11,10 +11,11 @@ its time is:
   unsure  only the team total says so; the batters could not be read
 
 The ball itself is the pitch-movement peak shortly before the bar moved, and
-before the full-screen OUT / 4 / 6 card when the stream shows one. A clip is a
-few seconds round that ball and stops before the card, so a reel is the shots
-and nothing else. cricreel.highlights.sound then listens for the bat and moves
-each clip onto it.
+before the full-screen OUT / 4 / 6 card when the stream shows one. A clip is
+that ball from the bowler's run-up to a few seconds after it and stops before
+the card, so a reel is the cricket and nothing else. With the video to hand, cricreel.highlights.card then looks
+for the card in the picture itself and cricreel.highlights.sound listens for
+the bat, and each clip is moved onto what they find.
 """
 from dataclasses import dataclass
 
@@ -23,16 +24,18 @@ from cricreel.names import _edit, match_player, norm
 
 # Raise this whenever the way moments are found or timed changes. Moments and
 # clips made by an older number are treated as out of date.
-DETECTOR = 5
+DETECTOR = 6
 
-LEAD = 2.0         # seconds kept before the bat meets the ball: the last strides and the delivery
-FOLLOW = 3.0       # seconds kept after it: the ball on its way to the rope
-WICKET_LEAD = 3.0  # a wicket is timed less surely, so it keeps more each side
-WICKET_FOLLOW = 5.0
+# A clip is the whole ball: the bowler running in, the ball, what came of it,
+# and a few seconds of that before the card would come up.
+LEAD = 4.0         # seconds kept before the bat meets the ball: the run-up and the delivery
+FOLLOW = 4.0       # seconds kept after it: the ball on its way to the rope, and the batters seeing it go
+WICKET_LEAD = 4.0
+WICKET_FOLLOW = 6.0  # a wicket keeps more after it: the appeal, the finger, the huddle
 SHORTEST = 1.0     # a clip runs at least this long past the ball, card or no card
 SWING = 0.7        # the pitch moves most a little after the bat meets the ball
 UNHEARD = 1.0      # timed by movement alone, the ball is more often earlier than later: the clip leans that way
-GUESS = 3.5        # kept each side of a ball that was neither seen moving nor heard
+GUESS = 5.0        # kept each side of a ball that was neither seen moving nor heard
 MAX_LAG = 13.0   # the scorer can be this slow to move the bar after a ball
 WICKET_LAG = 30.0  # a wicket takes longer to enter: how out, who caught it
 MIN_LAG = 1.5    # movement this close to the update is the aftermath, not the ball
@@ -46,6 +49,12 @@ CARD_SHARE = 0.55
 CARD_RISE = 3.0  # the card wipes in for up to this long before it fills the screen
 CARD_FIRST = 25.0  # and that first movement is at least this big
 CARD_CLEAR = 0.75  # a clip ends this long before the card comes up
+# A card seen in the picture came up as the scorer entered the ball. The ball
+# was played between these many seconds before it: a boundary is entered once
+# the ball is back, a wicket once the scorer has said how and who.
+ENTERED = {"four": (26.0, 5.0), "six": (26.0, 5.0), "wicket": (60.0, 6.0)}
+EARLY = 2.0        # a ball can be bowled this long before the scorer has entered the one before
+SEEN_LAG = 10.0    # assumed wait from ball to card when the ball was neither seen nor heard
 
 
 @dataclass
@@ -72,6 +81,7 @@ class Event:
     ball: float | None = None   # when the bat met the ball, or None when the time was only worked out
     card: float | None = None   # when the full-screen OUT / 4 / 6 card came up, if the stream showed one
     heard: bool = False         # the ball time is the sound of the bat, not only the movement
+    card_seen: bool = False     # the card time was seen in the picture, not worked out from the movement
 
 
 def event_key(event):
@@ -92,7 +102,7 @@ def ball_time(event):
 
 
 def cut(kind, ball, card=None, heard=False, seen=True):
-    """Where a clip starts and ends for a ball played at `ball`: a few seconds, and none of the card.
+    """Where a clip starts and ends for a ball played at `ball`: the run-up to a few seconds after, and none of the card.
 
     heard: the time is the sound of the bat. seen: the pitch was seen to move for this ball.
     """
@@ -122,6 +132,31 @@ def _card(peaks, t):
     # is the card too: taken for the ball, the clip would be the card and no shot.
     rise = [pk["t"] for pk in peaks if full - CARD_RISE <= pk["t"] < full and pk["motion"] >= CARD_FIRST]
     return (min(rise) if rise else full), full
+
+
+def entered(kind, card, after=None):
+    """(from, to): the stretch the ball was played in, for a card seen to come up at `card`."""
+    far, near = ENTERED.get(kind, ENTERED["four"])
+    low = card - far
+    if after and card - after > near:
+        low = max(low, after - EARLY)  # one ball to a bar change: this one came after the last
+    return max(0.0, round(low, 2)), round(card - near, 2)
+
+
+def before_card(peaks, card, after, kind):
+    """(the ball, how big its movement was) for a card seen to come up at `card`.
+
+    The first big pitch movement in the stretch the ball can be in. With none,
+    the ball is put a usual wait before the card and the movement is 0.
+    """
+    low, high = entered(kind, card, after)
+    window = [pk for pk in peaks if low <= pk["t"] <= high]
+    if window:
+        strongest = max(pk["motion"] for pk in window)
+        for pk in window:
+            if pk["motion"] >= CARD_SHARE * strongest:
+                return max(0.0, round(pk["t"] - SWING, 2)), pk["motion"]
+    return round(min(high, max(low, card - SEEN_LAG)), 2), 0.0
 
 
 def _ball_time(peaks, t, after=None, max_lag=MAX_LAG):

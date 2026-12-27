@@ -334,8 +334,8 @@ def merge_vertical(paths, dest, mark=""):
     paths = [Path(path) for path in paths]
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if len(paths) < 2:
-        raise MediaError("Add at least two clips to merge.")
+    if not paths:
+        raise MediaError("Add a clip to build the reel.")
     for path in paths:
         if not path.exists():
             raise MediaError("Cut every clip in the merge list first.")

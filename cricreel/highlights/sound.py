@@ -10,7 +10,7 @@ import subprocess
 
 import numpy as np
 
-from cricreel.highlights.events import cut
+from cricreel.highlights.events import cut, entered
 from cricreel.run import tool_env
 
 RATE = 16000
@@ -23,7 +23,11 @@ CARD_GAP = 1.0  # the bat is not heard this close to the card coming up
 # The 4 or 6 card comes up when the scorer enters the ball, and a boundary is
 # entered between these many seconds after it was hit. That stretch is listened
 # to first: it finds the ball even where the movement pointed at the wrong one.
+# This is for a card only worked out from the movement. One seen in the picture
+# is surer, and events.entered gives it a longer stretch, wickets too.
 ENTERED = (12.5, 5.0)
+USUAL = 12.5    # most boundaries are entered within this long of being hit
+LATE = 0.6      # dB a sound gives up for each second earlier than that, so the nearer of two alike wins
 
 
 def _samples(video, start, seconds):
@@ -35,8 +39,11 @@ def _samples(video, start, seconds):
     return np.frombuffer(proc.stdout[:len(proc.stdout) // 4 * 4], dtype=np.float32) if proc.returncode == 0 else np.zeros(0, np.float32)
 
 
-def sharpest(samples):
-    """(seconds in, dB) of the most sudden sound in the samples, or None if they are too short."""
+def sharpest(samples, late=None):
+    """(seconds in, dB) of the most sudden sound in the samples, or None if they are too short.
+
+    late(seconds in) is the dB each moment gives up when choosing. The dB returned is the sound's own.
+    """
     hop, lead = int(RATE * HOP), int(round(BEFORE / HOP))
     # The difference between neighbours drops the hum and the crowd and keeps a crack.
     edge = np.diff(samples, prepend=samples[:1])
@@ -46,19 +53,27 @@ def sharpest(samples):
     level = 20 * np.log10(np.sqrt((edge[:steps * hop].reshape(steps, hop) ** 2).mean(axis=1)) + 1e-6)
     sums = np.concatenate(([0.0], np.cumsum(level)))
     rise = level[lead:] - (sums[lead:steps] - sums[:steps - lead]) / lead
-    at = int(np.argmax(rise))
-    return (at + lead) * HOP, float(rise[at])
+    when = (np.arange(len(rise)) + lead) * HOP
+    at = int(np.argmax(rise - late(when) if late else rise))
+    return float(when[at]), float(rise[at])
 
 
-def hit(video, low, high):
-    """The second between low and high when the bat was heard, or None."""
+def hit(video, low, high, card=None):
+    """The second between low and high when the bat was heard, or None.
+
+    card is when the ball's card came up, if that was seen. A boundary is
+    seldom entered long after it was hit, so of two sounds much alike the one
+    nearer the card is the bat.
+    """
     low = max(0.0, low)
     if high - low < HOP:
         return None
-    found = sharpest(_samples(video, max(0.0, low - BEFORE), high - max(0.0, low - BEFORE)))
+    start = max(0.0, low - BEFORE)
+    late = (lambda when: LATE * np.maximum(0.0, card - USUAL - (start + when))) if card is not None else None
+    found = sharpest(_samples(video, start, high - start), late)
     if not found or found[1] < SHARP:
         return None
-    return round(max(0.0, low - BEFORE) + found[0], 2)
+    return round(start + found[0], 2)
 
 
 def settle(video, events):
@@ -68,7 +83,11 @@ def settle(video, events):
         if event.ball is None:
             continue
         heard = None
-        if event.card is not None and event.kind != "wicket":
+        if event.card is not None and event.card_seen:
+            # A wicket takes as long to enter as the scorer needs, so no wait is the usual one.
+            heard = hit(video, *entered(event.kind, event.card, event.after),
+                        card=None if event.kind == "wicket" else event.card)
+        elif event.card is not None and event.kind != "wicket":
             low = event.card - ENTERED[0]
             if event.after and event.card - event.after > 4:
                 low = max(low, event.after)  # this ball came after the bar's last update

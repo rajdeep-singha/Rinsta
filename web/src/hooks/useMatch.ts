@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "../api";
-import type { Clip, ClipPatch, Coverage, HighlightEvent, Music, Project } from "../types";
+import type { Clip, ClipPatch, Coverage, HighlightEvent, Music, Project, ReelPlan } from "../types";
 import { usePolling } from "./usePolling";
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.01;
@@ -28,14 +28,17 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
     loadEvents().catch(() => undefined);
   }, [id, fail, loadEvents]);
 
-  const waiting = project?.status === "downloading" || project?.highlights_status === "running";
+  const making = project?.auto?.status === "running";
+  const waiting = project?.status === "downloading" || project?.highlights_status === "running" || making;
   usePolling(!!waiting, 2000, () => {
     api
       .getProject(id)
       .then((next) => {
         const finished = project?.highlights_status === "running" && next.highlights_status === "ready";
+        const made = making && next.auto?.status === "done";
         setProject(next);
-        if (finished) loadEvents().catch((err) => fail(err, "Could not load the moments."));
+        if (finished || made) loadEvents().catch((err) => fail(err, "Could not load the moments."));
+        if (made) setReelStamp(Date.now());
       })
       .catch((err) => fail(err, "Could not check the match."));
   });
@@ -59,7 +62,14 @@ export function useMatch(id: string, fail: (err: unknown, fallback: string) => v
   return {
     project, events, coverage, busy, clipFor, reelStamp,
 
+    /** True while a player's reel is being made in one go. */
+    making: !!making,
+
     scan: () => act("Starting the scan", "Could not start the scan.", async () => setProject(await api.detectHighlights(id))),
+
+    /** One player's reel in one go. It is made on the server; the page watches it get there. */
+    makeReel: (plan: ReelPlan) =>
+      act("Starting the reel", "Could not start the reel.", async () => setProject(await api.makeReel(id, plan))),
 
     attachScorecard: (source: string | File) =>
       act("Reading the scorecard", "Could not read that scorecard.", async () => {

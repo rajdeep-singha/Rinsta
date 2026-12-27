@@ -15,6 +15,7 @@ from api.schemas import (
     Music,
     Project,
     ProjectCreateUrl,
+    ReelPlan,
     ScorecardLink,
     Song,
 )
@@ -320,6 +321,18 @@ def accept_highlight(project_id: str, event_id: str):
         return store.accept_event(project_id, event_id)
     except KeyError:
         raise HTTPException(404, "No highlight with that id.")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/api/projects/{project_id}/reel", response_model=Project)
+def make_reel(project_id: str, body: ReelPlan):
+    """One player's reel in one go: their moments are picked from the ones found, cut and joined."""
+    _project(project_id)
+    try:
+        return store.auto_reel(project_id, body.model_dump())
+    except KeyError:
+        raise HTTPException(404, "No song with that id.")
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

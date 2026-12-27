@@ -234,7 +234,7 @@ def _scan_window(project_id, start, span):
 def _detect(project_id):
     try:
         from cricreel import highlights
-        from cricreel.highlights import scan as scanner, sound
+        from cricreel.highlights import scan as scanner
         data = load(project_id)
         url = data.get("url") or ""
         match = load_card(project_id)
@@ -264,7 +264,8 @@ def _detect(project_id):
         if have_video:
             try:
                 # The movement puts a ball within a second or two; the sound of the bat is the ball.
-                sound.settle(source_path(project_id), events)
+                # Before that the card is looked for in the picture, so it is never taken for the ball.
+                highlights.settle(source_path(project_id), events, scan["peaks"])
             except Exception:
                 pass  # the moments keep the times the movement gave
         rows = []
@@ -373,6 +374,10 @@ def load(project_id):
     if data["highlights_status"] == "ready" and data.get("detector") != _detector():
         data["highlights_status"] = "idle"  # found by an older detector: scan again
     data.setdefault("scorecard", "")
+    auto = data.get("auto")
+    if auto and auto.get("status") == "running" and _age_hours({"created_at": auto.get("at")}) > AUTO_HOURS:
+        # The worker was stopped before it could say so.
+        data["auto"] = {**auto, "status": "failed", "error": "The reel did not finish. Start it again."}
     data["clips"] = [_clip_defaults(clip) for clip in _read(_clips_file(project_id), [])]
     merge = _merge_state(project_id, data["clips"])
     data["merge_ids"] = merge["clip_ids"]
@@ -714,8 +719,8 @@ def merge_path(project_id, clean=False):
 
 
 def export_merge(project_id):
-    if len(load(project_id).get("merge_ids") or []) < 2:
-        raise ValueError("Add at least two clips to merge.")
+    if not load(project_id).get("merge_ids"):
+        raise ValueError("Add a clip to build the reel.")
     jobs.call("export_merge", project_id)
     return load(project_id)
 
@@ -786,6 +791,13 @@ def _layout(project_id, clip_ids, paths):
 
 def set_music(project_id, music):
     """Put a song under the built reel, or move the one that is there."""
+    _note_music(project_id, music)
+    jobs.call("score_reel", project_id)
+    return load(project_id)
+
+
+def _note_music(project_id, music):
+    """Write down which song goes under the reel and where. Laying it is _score_reel."""
     song = load_song(music["song"])
     with LOCK:
         data = load(project_id)
@@ -805,8 +817,6 @@ def set_music(project_id, music):
         }
         state["scored"] = False
         _write(_merge_file(project_id), state)
-    jobs.call("score_reel", project_id)
-    return load(project_id)
 
 
 def clear_music(project_id):
@@ -836,6 +846,87 @@ def _score_reel(project_id):
             state["scored"] = True
             _write(_merge_file(project_id), state)
     return True
+
+
+# ---------- a player's reel, made in one go ----------
+# Once the moments are found, a player is chosen and the rest is done for them:
+# that player's moments are picked, cut and joined in match order, and the song
+# is laid. Every other reel is ticked by hand on the match page, as before.
+# project.json keeps how far it has got, as "auto": {plan, status, step, error, at}.
+
+AUTO_HOURS = 2.1   # the worker's own limit is two hours
+ROLES = ("batting", "bowling", "both")
+
+
+def _plan_rows(project_id, plan):
+    from cricreel.highlights.pick import pick
+    return pick(load_highlights(project_id), plan.get("seconds") or 0, plan.get("player") or "", plan.get("role") or "both")
+
+
+def auto_reel(project_id, plan=None):
+    """Make one player's reel in one go, from the moments already found."""
+    plan = plan or {}
+    player, role, song = str(plan.get("player") or "").strip(), str(plan.get("role") or "both"), str(plan.get("song") or "")
+    if not player:
+        raise ValueError("Choose a player.")
+    if role not in ROLES:
+        raise ValueError("A reel is of a player's batting, bowling or both.")
+    if song:
+        load_song(song)
+    wanted = {"player": player, "role": role, "seconds": min(600.0, max(0.0, float(plan.get("seconds") or 0))), "song": song}
+    with LOCK:
+        data = load(project_id)
+        if (data.get("auto") or {}).get("status") == "running":
+            return data  # one at a time: the one under way finishes first
+        if data["status"] != "ready" or data["highlights_status"] != "ready":
+            raise ValueError("Find the moments first. A player is chosen from them.")
+        if not _plan_rows(project_id, wanted):
+            what = {"batting": "sixes or fours", "bowling": "wickets", "both": "moments"}[role]
+            raise ValueError(f"No {what} were found for {player}.")
+        data["auto"] = {"plan": wanted, "status": "running", "step": "cutting", "error": "", "at": _now()}
+        _save_project(data)
+    jobs.start("auto_reel", project_id)
+    return load(project_id)
+
+
+def _auto_note(project_id, **changes):
+    with LOCK:
+        data = load(project_id)
+        data["auto"] = {**(data.get("auto") or {}), **changes}
+        _save_project(data)
+        return data["auto"]
+
+
+def _auto_reel(project_id):
+    try:
+        plan = _auto_note(project_id, status="running", step="cutting", error="", at=_now()).get("plan") or {}
+        rows = _plan_rows(project_id, plan)
+        if not rows:
+            raise ValueError(f"No moments were found for {plan.get('player') or 'that player'}.")
+        save_merge_order(project_id, [accept_event(project_id, row["id"])["id"] for row in rows])
+        _export_merge(project_id)
+        if plan.get("song"):
+            _auto_note(project_id, step="music")
+            _lay_song(project_id, plan["song"])
+        _auto_note(project_id, status="done", step="")
+    except Exception as exc:
+        _auto_note(project_id, status="failed", error=str(exc) or "Could not make the reel.")
+    return True
+
+
+def _lay_song(project_id, song_id):
+    """A song under the reel with its strongest hook on the first shot, as the music panel puts it when a song is picked."""
+    song = load_song(song_id)
+    data = load(project_id)
+    shots = [row for row in data["reel"] if row.get("shot") is not None]
+    hooks = song.get("hooks") or []
+    offset, pin = 0.0, ""
+    if hooks and shots:
+        offset, pin = round(hooks[0]["t"] - shots[0]["shot"], 2), shots[0]["id"]
+    if offset <= -data["reel_seconds"] or offset >= song["duration"]:
+        offset, pin = 0.0, ""
+    _note_music(project_id, {"song": song_id, "offset": offset, "pin": pin})
+    _score_reel(project_id)
 
 
 # ---------- the song library ----------
@@ -1023,5 +1114,6 @@ TASKS = {
     "export_clip": _export_clip,
     "export_merge": _export_merge,
     "score_reel": _score_reel,
+    "auto_reel": _auto_reel,
     "song": _listen,
 }

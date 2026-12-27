@@ -76,7 +76,7 @@ def test_ball_time_uses_the_peak_before_the_bar_change():
     # the pitch moves a little after the bat meets the ball
     assert six.ball == round(96 - SWING, 2)
     assert (six.start, six.end) == cut("six", six.ball)
-    assert six.end - six.start == LEAD + FOLLOW == 5.0
+    assert six.end - six.start == LEAD + FOLLOW == 8.0
 
 
 def test_ball_time_prefers_the_shot_over_the_aftermath():
@@ -104,7 +104,7 @@ def test_ball_time_looks_before_the_full_screen_card():
     assert six.card == 96
 
 
-def test_a_clip_is_five_seconds_and_stops_before_the_card():
+def test_a_clip_is_the_ball_from_the_run_up_and_stops_before_the_card():
     # shot at 93, the 6 card wipes in at 96 and fills the screen at 97.5
     peaks = [{"t": 93, "motion": 21}, {"t": 96, "motion": 28}, {"t": 97.5, "motion": 60}]
     states = [state(60, 50, 2, "10.0"), state(100, 56, 2, "10.1", [bat("Khan", 26, 16), bat("Sharma", 12, 9)])]
@@ -112,7 +112,8 @@ def test_a_clip_is_five_seconds_and_stops_before_the_card():
     assert six.card == 96
     assert six.ball == round(93 - SWING, 2)
     assert six.end <= 96 - 0.75
-    assert six.end - six.start <= 5.0
+    assert six.start <= six.ball - LEAD  # the bowler running in is in it
+    assert six.end - six.start <= LEAD + UNHEARD + FOLLOW
 
 
 def test_the_card_wiping_in_is_not_taken_for_the_ball():
@@ -126,13 +127,13 @@ def test_the_card_wiping_in_is_not_taken_for_the_ball():
 
 
 def test_a_ball_that_was_heard_is_cut_evenly_and_one_that_was_not_leans_early():
-    assert cut("four", 100.0, heard=True) == (98.0, 103.0)
-    assert cut("four", 100.0) == (98.0 - UNHEARD, 103.0 - UNHEARD)
-    assert cut("wicket", 100.0) == (97.0, 105.0)
+    assert cut("four", 100.0, heard=True) == (96.0, 104.0)
+    assert cut("four", 100.0) == (100.0 - LEAD - UNHEARD, 100.0 + FOLLOW - UNHEARD)
+    assert cut("wicket", 100.0) == (96.0, 106.0)
     # neither seen nor heard, the time is a guess and the clip is wider
-    assert cut("four", 100.0, seen=False) == (96.5, 103.5)
+    assert cut("four", 100.0, seen=False) == (95.0, 105.0)
     # close to the card, the clip still runs a second past the ball
-    assert cut("six", 100.0, card=101.0, heard=True) == (98.0, 101.0)
+    assert cut("six", 100.0, card=101.0, heard=True) == (96.0, 101.0)
 
 
 def test_ball_time_falls_back_when_no_peak_is_near():

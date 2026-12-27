@@ -19,6 +19,13 @@ def find(scan, match=None):
     return tier_events(events, match), report
 
 
+def settle(video, events, peaks):
+    """Time each moment against the video itself: see its card come up, then hear its ball."""
+    from cricreel.highlights import card, sound
+    card.settle(video, events, peaks)
+    return sound.settle(video, events)
+
+
 def usable(scan):
     return isinstance(scan, dict) and scan.get("version") == VERSION and "readings" in scan
 

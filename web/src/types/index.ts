@@ -49,6 +49,22 @@ export type Project = {
   user_name: string;
   share: string;
   scorecard: string;
+  /** The player's reel being made in one go, or the last one that was. */
+  auto: AutoReel | null;
+};
+
+/** batting is the sixes and fours a player hit, bowling the wickets they took. */
+export type ReelRole = "batting" | "bowling" | "both";
+
+/** A player's reel, made in one go. seconds is how long it may be, 0 for every moment; song is one from the library, or "". */
+export type ReelPlan = { player: string; role: ReelRole; seconds: number; song: string };
+
+/** A player's reel being made in one go. step says how far the work has got. */
+export type AutoReel = {
+  status: "running" | "done" | "failed";
+  step: "" | "cutting" | "music";
+  error: string;
+  plan: ReelPlan;
 };
 
 export type Confidence = "exact" | "window" | "unsure";

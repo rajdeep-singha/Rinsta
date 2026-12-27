@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import * as api from "../api";
+import PlayerReel from "../components/PlayerReel";
 import { Field, PageHeader, Panel, Progress, Spinner } from "../components/ui";
 import { useMatch } from "../hooks/useMatch";
 import { isBad, STAGE_LABEL, stageOf } from "../lib/status";
@@ -65,6 +66,18 @@ export default function MatchPage() {
   const [link, setLink] = useState("");
   const [cardOpen, setCardOpen] = useState(false);
 
+  // A player's reel made in one go opens by itself when this page watched it get there.
+  const auto = project?.auto ?? null;
+  const watched = useRef(false);
+  useEffect(() => {
+    if (match.making) watched.current = true;
+    else if (watched.current) {
+      watched.current = false;
+      if (auto?.status === "done") navigate(`/app/match/${id}/reel`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [match.making, auto?.status]);
+
   // A fresh set of moments starts with nothing ticked: the person picks.
   const eventKey = events.map((e) => e.id).join(",");
   useEffect(() => {
@@ -92,7 +105,7 @@ export default function MatchPage() {
   const chosen = events.filter((e) => keep.has(e.id));
   const seconds = chosen.reduce((sum, e) => sum + (e.end - e.start), 0);
   const missing = coverage.flatMap((row) => row.missing);
-  const busy = !!match.busy;
+  const busy = !!match.busy || match.making;
 
   const toggle = (eventId: string) =>
     setKeep((current) => {
@@ -126,7 +139,16 @@ export default function MatchPage() {
       />
       {error ? <p className="note err" role="alert">{error}</p> : null}
 
-      {stage === "downloading" ? (
+      {match.making && auto ? (
+        <Panel>
+          <h2>Making {auto.plan.player}'s {auto.plan.role === "both" ? "" : `${auto.plan.role} `}reel</h2>
+          <p className="soft" style={{ margin: "12px 0 0" }}>
+            <Spinner />
+            {auto.step === "music" ? "Laying the song under the reel." : "Cutting their moments and joining them."}
+          </p>
+          <p className="soft" style={{ margin: "12px 0 0" }}>It carries on if you close this page. The reel opens here when it is ready.</p>
+        </Panel>
+      ) : stage === "downloading" ? (
         <Panel><p className="soft" style={{ margin: 0 }}><Spinner />Downloading the match. The scan starts when it is here.</p></Panel>
       ) : stage === "failed" ? (
         <Panel><p className="note err">{project.error || "That video could not be downloaded."}</p></Panel>
@@ -193,6 +215,10 @@ export default function MatchPage() {
         ) : null}
       </Panel>
 
+      {auto?.status === "failed" ? (
+        <p className="note err" role="alert">{auto.plan.player}'s reel could not be made. {auto.error}</p>
+      ) : null}
+
       {stage === "new" || stage === "scan_failed" || (stage === "ready" && !events.length) ? (
         <Panel>
           <h2>Find the moments</h2>
@@ -209,6 +235,10 @@ export default function MatchPage() {
             </button>
           </div>
         </Panel>
+      ) : null}
+
+      {events.length && stage === "ready" && !match.making ? (
+        <PlayerReel project={project} events={events} busy={busy} starting={match.busy === "Starting the reel"} onMake={match.makeReel} />
       ) : null}
 
       {events.length ? (
