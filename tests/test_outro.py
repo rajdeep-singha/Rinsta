@@ -1,4 +1,4 @@
-"""A built reel ends on a card: the mark's word, and a voice saying "Made with Rinsta"."""
+"""A built reel ends on a card: RINSTA, and a voice saying "Made with Rinsta". Nothing is written over the cricket."""
 import numpy as np
 import pytest
 from PIL import Image
@@ -29,8 +29,8 @@ def _still(video, at):
 def test_the_card_comes_after_the_last_clip_with_the_word_in_its_middle(tmp_path):
     clips = _clips(tmp_path)
     bare, ended = tmp_path / "bare.mp4", tmp_path / "ended.mp4"
-    media.merge_vertical(clips, bare, mark="RINSTA")
-    media.merge_vertical(clips, ended, mark="RINSTA", outro=CARD)
+    media.merge_vertical(clips, bare)
+    media.merge_vertical(clips, ended, outro="RINSTA")
     cricket = media.probe(bare)["duration"]
     assert abs(media.probe(ended)["duration"] - cricket - CARD) < 0.1
     assert not (tmp_path / "ended.outro.png").exists()
@@ -38,37 +38,37 @@ def test_the_card_comes_after_the_last_clip_with_the_word_in_its_middle(tmp_path
     card = _still(ended, cricket + CARD - 0.5)
     assert card[:700].mean() < 25 and card[1200:].mean() < 25          # a dark ground above and below
     assert card[880:1040, 150:930].max() > 220                         # the word, white, in the middle
-    assert card[300:420, 700:1080].max() < 60                          # and no mark in the corner of its own card
-    assert np.abs(_still(ended, 1.0) - _still(bare, 1.0)).mean() < 2   # the cricket before it is untouched
+    assert card[300:420, 700:1080].max() < 60                          # nothing in the corner of the card
+    assert np.abs(_still(ended, 1.0) - _still(bare, 1.0)).max() < 12   # and nothing written over the cricket before it
 
 
 def test_the_voice_is_heard_on_the_card_and_a_missing_recording_leaves_it_silent(tmp_path, monkeypatch):
     clips = _clips(tmp_path)
     spoken, silent = tmp_path / "spoken.mp4", tmp_path / "silent.mp4"
-    media.merge_vertical(clips, spoken, mark="RINSTA", outro=CARD)
+    media.merge_vertical(clips, spoken, outro="RINSTA")
     cricket = media.probe(spoken)["duration"] - CARD
     assert media.OUTRO_VOICE.exists()
     assert _level(spoken, cricket + media.OUTRO_VOICE_AT, 1.0) > -35   # the voice
     assert _level(spoken, cricket + CARD - 0.4, 0.3) < -60             # then quiet to the end
 
     monkeypatch.setattr(media, "OUTRO_VOICE", tmp_path / "nothing.m4a")
-    media.merge_vertical(clips, silent, mark="RINSTA", outro=CARD)
+    media.merge_vertical(clips, silent, outro="RINSTA")
     assert abs(media.probe(silent)["duration"] - cricket - CARD) < 0.1
     assert _level(silent, cricket + 0.2, CARD - 0.4) < -60
 
 
-def test_no_mark_no_card(tmp_path):
+def test_no_word_no_card(tmp_path):
     clips = _clips(tmp_path)
     plain, bare = tmp_path / "plain.mp4", tmp_path / "bare.mp4"
     media.merge_vertical(clips, bare)
-    media.merge_vertical(clips, plain, mark="", outro=CARD)
+    media.merge_vertical(clips, plain, outro="")
     assert abs(media.probe(plain)["duration"] - media.probe(bare)["duration"]) < 0.1
 
 
 def test_the_song_is_gone_by_the_card_and_the_voice_stays_even_with_the_match_turned_off(tmp_path):
     clips = _clips(tmp_path)
     ended = tmp_path / "ended.mp4"
-    media.merge_vertical(clips, ended, mark="RINSTA", outro=CARD)
+    media.merge_vertical(clips, ended, outro="RINSTA")
     cricket = media.probe(ended)["duration"] - CARD
     song = _song(tmp_path / "song.wav")
     scored = media.add_music(ended, song, tmp_path / "scored.mp4", offset=8.0, volume=1, match_volume=0, tail=CARD)
@@ -102,7 +102,7 @@ def test_a_reel_built_on_the_site_ends_on_the_card_and_its_length_is_still_the_c
     assert abs(media.probe(store.merge_path(pid))["duration"] - 1.0 - CARD) < 0.15
     assert store._merge_state(pid, project["clips"])["outro"] == CARD
 
-    monkeypatch.setattr(store.config, "WATERMARK", "")                 # the mark turned off: no card either
+    monkeypatch.setattr(store.config, "END_CARD", "")                  # the card turned off
     store._export_merge(pid)
     assert abs(media.probe(store.merge_path(pid))["duration"] - 1.0) < 0.15
     assert store._merge_state(pid, store.load(pid)["clips"])["outro"] == 0
@@ -111,7 +111,7 @@ def test_a_reel_built_on_the_site_ends_on_the_card_and_its_length_is_still_the_c
 def test_a_song_that_goes_round_again_still_stops_for_the_card(tmp_path):
     clips = _clips(tmp_path)
     ended = tmp_path / "ended.mp4"
-    media.merge_vertical(clips, ended, mark="RINSTA", outro=CARD)
+    media.merge_vertical(clips, ended, outro="RINSTA")
     cricket = media.probe(ended)["duration"] - CARD
     song = tmp_path / "song.mp3"
     run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=300:duration=20", str(song)], capture_output=True, check=True)

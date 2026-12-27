@@ -199,26 +199,7 @@ def write_caption_png(text, position, dest, style="classic", person=""):
     return dest
 
 
-def write_mark_png(text, dest):
-    """The reel's watermark: one word, top right, inside the part a 4:5 feed crop keeps."""
-    dest = Path(dest)
-    image = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    font = _font(46, "classic")
-    letters = (text or "").strip().upper()
-    gap = 7  # letter spacing, so the word reads as a mark and not as a caption
-    width = sum(draw.textlength(letter, font=font) for letter in letters) + gap * max(len(letters) - 1, 0)
-    x, y = 1080 - 56 - width, 330
-    for letter in letters:
-        draw.text((x + 2, y + 2), letter, font=font, fill=(0, 0, 0, 110))
-        draw.text((x, y), letter, font=font, fill=(255, 255, 255, 215))
-        x += draw.textlength(letter, font=font) + gap
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    image.save(dest)
-    return dest
-
-
-# A built reel ends on a card: the mark's word on a dark ground, and a voice saying "Made with Rinsta".
+# A built reel ends on a card: one word on a dark ground, and a voice saying "Made with Rinsta".
 # The voice is a recording in the repo. Put another file in its place to change it; with no file the card is silent.
 OUTRO_SECONDS = 2.5
 OUTRO_VOICE = config.ROOT / "assets" / "made-with-rinsta.m4a"
@@ -226,7 +207,7 @@ OUTRO_VOICE_AT = 0.4   # the card is up for this long before the voice
 
 
 def write_outro_png(text, dest):
-    """The reel's last card: 'made with' over the mark's word, in the middle of a dark ground."""
+    """The reel's last card: 'made with' over one word, in the middle of a dark ground."""
     dest = Path(dest)
     image = Image.new("RGB", (1080, 1920), (11, 12, 16))
     draw = ImageDraw.Draw(image)
@@ -363,10 +344,10 @@ def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0, tail=
     return dest
 
 
-def merge_vertical(paths, dest, mark="", outro=0.0):
-    """Join the clips into one reel. mark is a word to put in its corner, on every frame.
+def merge_vertical(paths, dest, outro=""):
+    """Join the clips into one reel. Nothing is written over the cricket.
 
-    outro is how many seconds of end card to add after the last clip: the mark's word, and the voice.
+    outro is the word for the end card that follows the last clip, with the voice. Empty for no card.
     """
     paths = [Path(path) for path in paths]
     dest = Path(dest)
@@ -409,29 +390,22 @@ def merge_vertical(paths, dest, mark="", outro=0.0):
             next_input += 1
         concat_in.append(f"[v{i}][a{i}]")
 
-    mark_png, outro_png = dest.with_suffix(".mark.png"), dest.with_suffix(".outro.png")
-    ends = bool((mark or "").strip()) and outro > 0
-    picture, sound = ("[body]", "[bodya]") if ends else ("[v]", "[a]")
-    if (mark or "").strip():
-        write_mark_png(mark, mark_png)
-        cmd += ["-i", str(mark_png)]
-        # One still picture: the overlay holds its last frame for the whole reel.
-        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[joined]{sound}")
-        filters.append(f"[joined][{next_input}:v]overlay=0:0,format=yuv420p{picture}")
-        next_input += 1
-    else:
-        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1{picture}{sound}")
-    if ends:
-        write_outro_png(mark, outro_png)
-        cmd += ["-loop", "1", "-framerate", "30", "-t", f"{outro:.3f}", "-i", str(outro_png)]
+    outro_png = dest.with_suffix(".outro.png")
+    word = (outro or "").strip()
+    if word:
+        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[body][bodya]")
+        write_outro_png(word, outro_png)
+        cmd += ["-loop", "1", "-framerate", "30", "-t", f"{OUTRO_SECONDS:.3f}", "-i", str(outro_png)]
         filters.append(f"[{next_input}:v]scale=1080:1920,setsar=1,fps=30,format=yuv420p,fade=t=in:st=0:d=0.3[endv]")
         if OUTRO_VOICE.exists():
             cmd += ["-i", str(OUTRO_VOICE)]
-            filters.append(f"[{next_input + 1}:a]{_STEREO},adelay={int(OUTRO_VOICE_AT * 1000)}:all=1,apad,atrim=0:{outro:.3f}[enda]")
+            filters.append(f"[{next_input + 1}:a]{_STEREO},adelay={int(OUTRO_VOICE_AT * 1000)}:all=1,apad,atrim=0:{OUTRO_SECONDS:.3f}[enda]")
         else:
-            cmd += ["-f", "lavfi", "-t", f"{outro:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+            cmd += ["-f", "lavfi", "-t", f"{OUTRO_SECONDS:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
             filters.append(f"[{next_input + 1}:a]{_STEREO}[enda]")
         filters.append("[body][bodya][endv][enda]concat=n=2:v=1:a=1[v][a]")
+    else:
+        filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[v][a]")
     cmd += [
         "-filter_complex", ";".join(filters),
         "-map", "[v]", "-map", "[a]",
@@ -440,7 +414,6 @@ def merge_vertical(paths, dest, mark="", outro=0.0):
         "-movflags", "+faststart", str(dest),
     ]
     proc = run(cmd, capture_output=True, text=True)
-    mark_png.unlink(missing_ok=True)
     outro_png.unlink(missing_ok=True)
     if proc.returncode != 0 or not dest.exists():
         raise MediaError("Could not merge those clips.")

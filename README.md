@@ -36,7 +36,7 @@ The desk shows how much of the card was found. A clip marked "time approximate" 
 
 **How long a clip is.** A four or a six is five seconds: two before the bat meets the ball and three after. The pitch movement puts the ball within a second or two, and the crack of the bat, when it can be heard, is the ball itself. A boundary that was not heard is still five seconds but starts a second earlier; one that was neither seen nor heard is seven. A wicket is eight. A clip stops before the stream's full-screen OUT / 4 / 6 card, so the card is never in a reel. Only a moment the bar skipped past is long, because its ball could not be placed; trim it on the reel page. The lengths are constants at the top of `highlights/events.py`.
 
-**What is on the video.** Nothing is written on a clip unless someone types a caption for it. Every built reel carries a watermark, top right: `CRICREEL_WATERMARK`, which is RINSTA unless set, and `off` for none.
+**What is on the video.** Nothing is written on a clip unless someone types a caption for it. A built reel has no watermark over the cricket; its name comes at the end, on the end card.
 
 ## Engine
 
@@ -93,7 +93,7 @@ STORE=r2 uv run python manage.py removeuser someone@gmail.com
 
 **Where a clip is cut from the picture.** A reel is a tall strip, about a third of the wide picture. It is not always taken from the middle: a camera on a stand is nudged between overs, and the pitch ends up to one side. Each moment is looked at for where things move round the ball (`cricreel/highlights/framing.py`), and a clip is cut where the nine moments nearest it in time agree the cricket is, so one fielder walking off does not pull it away. What was found is kept in `framing.json` beside the match. A clip cut before this is cut again the next time its reel is rebuilt.
 
-**The end card.** A built reel ends on two and a half seconds of card: "MADE WITH" over the watermark's word on a dark ground, and a voice saying "Made with Rinsta". The voice is a recording, `assets/made-with-rinsta.m4a`; put another file there to change it, and with no file the card is silent. A song under the reel fades out before the card, and the voice is heard at its own level whatever the match sound is set to. The reel's length on the page is still the cricket alone. Turning the watermark off (`CRICREEL_WATERMARK=off`) turns the card off too.
+**The end card.** A built reel ends on two and a half seconds of card: "MADE WITH" over RINSTA on a dark ground, and a voice saying "Made with Rinsta". The voice is a recording, `assets/made-with-rinsta.m4a`; put another file there to change it, and with no file the card is silent. A song under the reel fades out before the card, and the voice is heard at its own level whatever the match sound is set to. The reel's length on the page is still the cricket alone. The word is `CRICREEL_END_CARD`, RINSTA unless set, and `off` for no card.
 
 **Editing a built reel.** Under "Your reel" each moment can be moved, taken out, started or ended earlier or later in half-second steps, or given a caption, and other moments added. Nothing is cut until "Rebuild the reel".
 

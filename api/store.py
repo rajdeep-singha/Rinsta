@@ -789,8 +789,8 @@ def _export_merge(project_id):
             _export_clip(project_id, clip_id)
         paths.append(export_file)
     dest = folder_for(project_id) / "exports" / "merge.mp4"
-    outro = media.OUTRO_SECONDS if config.WATERMARK else 0.0
-    media.merge_vertical(paths, dest, mark=config.WATERMARK, outro=outro)
+    outro = media.OUTRO_SECONDS if config.END_CARD else 0.0
+    media.merge_vertical(paths, dest, outro=config.END_CARD)
     files.publish(dest, "video/mp4")
     layout = _layout(project_id, clip_ids, paths)
     with LOCK:
