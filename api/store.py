@@ -278,6 +278,11 @@ def _detect(project_id):
         _write(_events_file(project_id), rows)
         _write(_coverage_file(project_id), report)
         _resync_clips(project_id, rows)
+        if have_video:
+            try:
+                _frame_moments(project_id, rows)
+            except Exception:
+                pass  # it is looked for again when the first clip is cut
         with LOCK:
             stamped = load(project_id)
             stamped["detector"] = _detector()
@@ -286,6 +291,50 @@ def _detect(project_id):
         _set_highlights(project_id, "ready")
     except Exception as exc:
         _set_highlights(project_id, "failed", str(exc) or "Could not read the match.")
+
+
+# ---------- where across the picture a clip is cut ----------
+
+def _framing_file(project_id):
+    return folder_for(project_id) / "framing.json"
+
+
+def _strip_share(project_id):
+    """How much of the picture's width a 9:16 cut takes: about a third of a 16:9 picture."""
+    data = load(project_id)
+    if not data.get("width") or not data.get("height"):
+        return 1.0
+    return min(1.0, data["height"] * 9 / 16 / data["width"])
+
+
+def _frame_moments(project_id, rows):
+    """(time, where the cricket is across the picture) for each moment. Looked for once a moment and kept."""
+    from concurrent.futures import ThreadPoolExecutor
+    from cricreel.highlights import framing
+    from cricreel.highlights.events import ball_time
+    share = _strip_share(project_id)
+    name = lambda row: f"{row['start']:.2f}-{row['end']:.2f}"
+    kept = _read(_framing_file(project_id), {})
+    todo = [row for row in rows if name(row) not in kept]
+    if todo:
+        look = lambda row: framing.find(source_path(project_id), row["start"], row["end"], ball_time(row), share)
+        with ThreadPoolExecutor(4) as pool:
+            kept.update(zip(map(name, todo), pool.map(look, todo)))
+        _write(_framing_file(project_id), {name(row): kept[name(row)] for row in rows})
+    return [(row["t"], kept[name(row)]) for row in rows]
+
+
+def _crop_x(project_id, clip):
+    """Where the tall cut for this clip is taken from the wide picture: 0 hard left, 0.5 the middle, 1 hard right."""
+    from cricreel.highlights import framing
+    try:
+        rows = load_highlights(project_id)
+        if rows:
+            at = clip.get("shot") or (clip["start"] + clip["end"]) / 2
+            return framing.steady(at, _frame_moments(project_id, rows))
+        return framing.find(source_path(project_id), clip["start"], clip["end"], clip.get("shot"), _strip_share(project_id))
+    except Exception:
+        return 0.5  # a clip cut from the middle is better than no clip
 
 
 def accept_event(project_id, event_id):
@@ -659,8 +708,9 @@ def _export_clip(project_id, clip_id):
         raise ValueError("The video is not there any more.")
     has_song = bool(clip.get("song")) and files.fetch(song)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    crop_x = _crop_x(project_id, clip)
     media.export_vertical(
-        source_path(project_id), dest, clip["start"], clip["end"],
+        source_path(project_id), dest, clip["start"], clip["end"], x=crop_x,
         caption=clip.get("caption") or "",
         caption_position=clip.get("caption_position") or "bottom",
         caption_style=clip.get("caption_style") or "classic",
@@ -677,6 +727,7 @@ def _export_clip(project_id, clip_id):
         for row in clips:
             if row["id"] == clip_id:
                 row["exported"] = True
+                row["crop_x"] = crop_x
         _write(_clips_file(project_id), clips)
     return True
 
@@ -731,7 +782,8 @@ def _export_merge(project_id):
     for clip_id in clip_ids:
         clip = get_clip(project_id, clip_id)
         export_file = folder_for(project_id) / "exports" / f"{clip_id}.mp4"
-        if not clip.get("exported") or not files.fetch(export_file):
+        # A clip cut before the cut followed the cricket has no crop_x: it is cut again.
+        if not clip.get("exported") or "crop_x" not in clip or not files.fetch(export_file):
             _export_clip(project_id, clip_id)
         paths.append(export_file)
     dest = folder_for(project_id) / "exports" / "merge.mp4"

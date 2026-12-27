@@ -219,14 +219,15 @@ def write_mark_png(text, dest):
 
 
 def export_vertical(src, dest, start, end, caption="", caption_position="bottom",
-                    caption_style="classic", person="", effect="none", song=None):
+                    caption_style="classic", person="", effect="none", song=None, x=0.5):
+    """x is where across the wide picture the tall cut is taken: 0 hard left, 0.5 the middle, 1 hard right."""
     src, dest = Path(src), Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if end <= start:
         raise MediaError("The clip has to end after it starts.")
     duration = end - start
     caption_png = dest.with_suffix(".caption.png")
-    filters = ["crop=ih*9/16:ih", "scale=1080:1920"]
+    filters = [f"crop=ih*9/16:ih:(iw-ow)*{min(1.0, max(0.0, x)):.3f}:0", "scale=1080:1920"]
     if effect == "fade":
         fade_out = max(0, duration - 0.4)
         filters.append("fade=t=in:st=0:d=0.35")
