@@ -8,6 +8,7 @@ type State = "checking" | "in" | "out";
 export function useSession() {
   const [state, setState] = useState<State>("checking");
   const [clientId, setClientId] = useState("");
+  const [codes, setCodes] = useState(false);
   const [email, setEmail] = useState("");
   const [admin, setAdmin] = useState(false);
   const [error, setError] = useState("");
@@ -21,6 +22,7 @@ export function useSession() {
         if (!live) return;
         if (!site.sign_in) return setState("in");
         setClientId(site.google_client_id);
+        setCodes(Boolean(site.access_code));
         if (!session.token()) return setState("out");
         const who = await api.me();
         session.setTicket(who.ticket);
@@ -56,6 +58,21 @@ export function useSession() {
     }
   }, []);
 
+  /** True when the code let them in. A wrong code leaves the reason in error. */
+  const signInCode = useCallback(async (code: string) => {
+    setError("");
+    try {
+      const row = await api.signInWithCode(code);
+      setEmail(row.email);
+      setAdmin(row.admin);
+      setState("in");
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not sign in.");
+      return false;
+    }
+  }, []);
+
   const signOut = useCallback(() => {
     session.clear();
     setEmail("");
@@ -63,5 +80,5 @@ export function useSession() {
     setState("out");
   }, []);
 
-  return { state, clientId, email, admin, error, signIn, signOut };
+  return { state, clientId, codes, email, admin, error, signIn, signInCode, signOut };
 }

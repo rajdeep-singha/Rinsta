@@ -69,9 +69,11 @@ MODAL_APP = _get("MODAL_APP", "cricreel-worker")
 RETAIN_HOURS = float(_get("RETAIN_HOURS", "0"))
 # The word in the corner of every built reel. Set it to "off" for none.
 WATERMARK = "" if _get("CRICREEL_WATERMARK", "RINSTA").lower() in {"off", "none", "no"} else _get("CRICREEL_WATERMARK", "RINSTA")
-# Sign-in. With no Google client id, anyone who can reach the API can use it.
+# Sign-in. With no Google client id and no access code, anyone who can reach the API can use it.
 GOOGLE_CLIENT_ID = _get("GOOGLE_CLIENT_ID")
 ALLOWED_EMAILS = {item.strip().lower() for item in _get("ALLOWED_EMAILS").split(",") if item.strip()}
+# Access codes, comma separated. Anyone who types one is let in as a guest, without a Google account.
+ACCESS_CODES = {item.strip().upper() for item in _get("ACCESS_CODES").split(",") if item.strip()}
 SECRET = _get("SECRET", "dev")
 
 # The cookies file can also arrive as base64 text, which is how a server secret carries it.

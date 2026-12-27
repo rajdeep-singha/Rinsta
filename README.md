@@ -86,6 +86,7 @@ STORE=r2 uv run python manage.py removeuser someone@gmail.com
 - The site picks a change up within half a minute.
 - The list is `config/users.json` in the bucket. The bucket's lifecycle rule must be limited to the `workspaces/` prefix, or it deletes the list.
 - `ALLOWED_EMAILS` on Render is an optional second list that works even if that file is missing.
+- `ACCESS_CODES` on Render is the other way in: one or more codes, comma separated. The sign-in page then shows an access code box, and whoever types a code comes in as that code's guest. Everyone with the same code is the same guest, so they share their matches; a guest is never an admin. Take the code out and its guests are out. After twenty wrong codes in five minutes, no code is taken until the five minutes have passed.
 - How long matches are kept is `RETAIN_HOURS`.
 
 **Editing a built reel.** Under "Your reel" each moment can be moved, taken out, started or ended earlier or later in half-second steps, or given a caption, and other moments added. Nothing is cut until "Rebuild the reel".

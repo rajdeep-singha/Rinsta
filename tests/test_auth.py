@@ -148,3 +148,62 @@ def test_a_match_is_open_only_to_the_people_who_opened_it_and_to_admins(on, monk
 
     monkeypatch.setattr(auth, "ENABLED", False)
     main.member(At("theirs"), "")                           # one machine, no sign-in: all open
+
+
+@pytest.fixture
+def code(on, monkeypatch):
+    monkeypatch.setattr(config, "ACCESS_CODES", {"APTO27"})
+    monkeypatch.setattr(auth, "_misses", [])
+    monkeypatch.setattr(auth.time, "sleep", lambda seconds: None)
+
+
+def test_an_access_code_lets_a_guest_in(code):
+    row = auth.sign_in_code("  apto27 ")                       # however it is typed
+    assert row["admin"] is False and row["name"] == "Guest"
+    assert "APTO27" not in row["email"].upper()                 # the name others see does not spell the code
+    assert auth.require(Req("POST"), f"Bearer {row['token']}") == row["email"]
+    assert auth.require(Req("GET", row["ticket"]), "") == row["email"]
+    assert not auth.is_admin(row["email"])
+    assert auth.sign_in_code("APTO27")["email"] == row["email"]  # one code, one guest: its holders share matches
+
+
+def test_a_wrong_code_is_refused_and_guessing_is_stopped(code):
+    for wrong in ("", "APTO28", "APTO270", "ÀPTO27"):
+        with pytest.raises(HTTPException) as err:
+            auth.sign_in_code(wrong)
+        assert err.value.status_code == 403
+    for _ in range(auth.CODE_TRIES):
+        with pytest.raises(HTTPException):
+            auth.sign_in_code("GUESS")
+    with pytest.raises(HTTPException) as err:
+        auth.sign_in_code("APTO27")                             # even the right one waits out the window
+    assert err.value.status_code == 429
+    auth._misses[:] = [at - auth.CODE_WINDOW - 1 for at in auth._misses]
+    assert auth.sign_in_code("APTO27")["token"]
+
+
+def test_a_code_taken_out_of_the_settings_stops_working(code, monkeypatch):
+    token = auth.sign_in_code("APTO27")["token"]
+    monkeypatch.setattr(config, "ACCESS_CODES", set())
+    with pytest.raises(HTTPException) as err:
+        auth.sign_in_code("APTO27")
+    assert err.value.status_code == 503
+    with pytest.raises(HTTPException):
+        auth.require(Req("GET"), f"Bearer {token}")
+
+
+def test_a_guest_sees_only_the_matches_opened_with_the_code(code, monkeypatch, tmp_path):
+    from api import files, main, store
+    monkeypatch.setattr(files, "WORKSPACES", tmp_path)
+    monkeypatch.setattr(store, "WORKSPACES", tmp_path)
+    guest = auth.sign_in_code("APTO27")["email"]
+    store._blank("theirs", "Match", "upload", user="captain@example.com")
+    store._blank("ours", "Match", "upload", user=guest, user_name=auth.name_of(guest))
+    assert [row["id"] for row in main.list_projects(guest)] == ["ours"]
+
+    class At:
+        path_params = {"project_id": "theirs"}
+
+    with pytest.raises(HTTPException) as err:
+        main.member(At(), guest)
+    assert err.value.status_code == 404

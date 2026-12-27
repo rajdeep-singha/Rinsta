@@ -5,8 +5,13 @@ person can be added or removed without a restart. An admin sees every match;
 everyone else sees the ones they opened. ALLOWED_EMAILS is a second,
 fixed list that works even when that file is missing.
 
-With no GOOGLE_CLIENT_ID there is no sign-in at all, which is how it runs on
-one machine. A signed-in browser holds a token and sends it as a bearer. Video
+An access code is the other way in: ACCESS_CODES holds the codes, and whoever
+types one comes in as that code's guest. Everyone with the same code is the
+same guest, so they share their matches, and a guest is never an admin. Take
+the code out of the settings and its guests are out.
+
+With no GOOGLE_CLIENT_ID and no ACCESS_CODES there is no sign-in at all, which
+is how it runs on one machine. A signed-in browser holds a token and sends it as a bearer. Video
 and image tags cannot send headers, so their addresses carry a short-lived
 ticket instead. It names the person, so it opens only what they may see, and
 it only reads.
@@ -21,7 +26,7 @@ from fastapi import Header, HTTPException, Request
 from api import files
 from cricreel import config
 
-ENABLED = bool(config.GOOGLE_CLIENT_ID)
+ENABLED = bool(config.GOOGLE_CLIENT_ID or config.ACCESS_CODES)
 TOKEN_SECONDS = 7 * 24 * 3600
 TICKET_SECONDS = 12 * 3600
 
@@ -45,8 +50,17 @@ def listed():
     return _users["data"]
 
 
+def guest_of(code):
+    """Who a code's holders are signed in as. It does not spell the code: this name is shown to other people."""
+    return f"code-{hashlib.sha256(code.encode()).hexdigest()[:12]}@guest"
+
+
+def is_guest(email):
+    return bool(email) and any(email == guest_of(code) for code in config.ACCESS_CODES)
+
+
 def allowed(email):
-    return bool(email) and (email in config.ALLOWED_EMAILS or email in listed())
+    return bool(email) and (email in config.ALLOWED_EMAILS or is_guest(email) or email in listed())
 
 
 def is_admin(email):
@@ -55,6 +69,8 @@ def is_admin(email):
 
 
 def name_of(email):
+    if is_guest(email):
+        return "Guest"
     return listed().get(email, {}).get("name") or email
 
 
@@ -118,8 +134,8 @@ def require(request: Request, authorization: str = Header(default="")):
 
 def sign_in(credential):
     """Check a Google sign-in and hand back a session, or refuse."""
-    if not ENABLED:
-        raise HTTPException(503, "Sign-in is not set up on this site.")
+    if not config.GOOGLE_CLIENT_ID:
+        raise HTTPException(503, "Google sign-in is not set up on this site.")
     if not credential:
         raise HTTPException(400, "Google sign-in did not return a token. Try again.")
     try:
@@ -134,3 +150,29 @@ def sign_in(credential):
         raise HTTPException(403, "That account has not been given access.")
     return {"token": make_token(email), "ticket": make_ticket(email), "email": email, "name": info.get("name") or "",
             "admin": is_admin(email)}
+
+
+# A code is short, so guessing is slowed for everyone: after this many wrong codes
+# in the window, no code is taken until it has passed.
+CODE_TRIES = 20
+CODE_WINDOW = 300
+_misses = []
+
+
+def sign_in_code(code):
+    """Check an access code and hand back a guest session, or refuse."""
+    if not config.ACCESS_CODES:
+        raise HTTPException(503, "No access code is set up on this site.")
+    now = time.time()
+    _misses[:] = [at for at in _misses if now - at < CODE_WINDOW]
+    if len(_misses) >= CODE_TRIES:
+        raise HTTPException(429, "Too many wrong codes. Wait a few minutes and try again.")
+    typed = (code or "").strip().upper().encode()
+    match = next((item for item in sorted(config.ACCESS_CODES) if hmac.compare_digest(item.encode(), typed)), None)
+    if not match:
+        _misses.append(now)
+        time.sleep(1)
+        raise HTTPException(403, "That code is not right.")
+    email = guest_of(match)
+    return {"token": make_token(email), "ticket": make_ticket(email), "email": email, "name": name_of(email),
+            "admin": False}

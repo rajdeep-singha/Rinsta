@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 type Google = {
   accounts: {
@@ -16,18 +16,32 @@ declare global {
 
 const SCRIPT = "https://accounts.google.com/gsi/client";
 
-/** The Google button. Only emails on the server's list get past it. */
+/** The Google button, and a box for an access code. Only emails on the server's list, or a code it knows, get past. */
 export default function SignIn({
   clientId,
+  codes,
   error,
   onCredential,
+  onCode,
 }: {
   clientId: string;
+  codes: boolean;
   error: string;
   onCredential: (credential: string) => void;
+  onCode: (code: string) => Promise<boolean>;
 }) {
   const slot = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+  const [code, setCode] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!code.trim() || checking) return;
+    setChecking(true);
+    // A code that works takes this page away, so there is nothing left to tidy.
+    if (!(await onCode(code.trim()))) setChecking(false);
+  };
 
   useEffect(() => {
     if (!clientId) return;
@@ -78,7 +92,33 @@ export default function SignIn({
         ) : !clientId ? null : (
           <div className="signin-google" ref={slot} />
         )}
-        <small>Open to the team only. Use the Google account that was given access.</small>
+        {codes ? (
+          <form className="signin-code" onSubmit={submit}>
+            {clientId ? <span className="signin-or">or</span> : null}
+            <label className="field">
+              <span>Access code</span>
+              <input
+                value={code}
+                onChange={(event) => setCode(event.target.value.toUpperCase())}
+                placeholder="Type your code"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                maxLength={40}
+              />
+            </label>
+            <button type="submit" disabled={!code.trim() || checking}>
+              {checking ? "Checking…" : "Open with code"}
+            </button>
+          </form>
+        ) : null}
+        <small>
+          {codes && clientId
+            ? "Open to the team only. Use the Google account that was given access, or your access code."
+            : codes
+              ? "Open to the team only. Use the access code you were given."
+              : "Open to the team only. Use the Google account that was given access."}
+        </small>
       </section>
     </div>
   );

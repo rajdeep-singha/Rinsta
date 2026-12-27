@@ -25,6 +25,11 @@
 .signin-card > p { margin: 0; max-width: 30ch; font-size: 15px; line-height: 1.5; color: var(--mid); }
 .signin-card > p.note { max-width: none; width: 100%; text-align: left; }
 .signin-google { display: grid; place-items: center; min-height: 44px; margin-top: 12px; color-scheme: light; }
+.signin-code { display: grid; gap: 12px; width: 100%; max-width: 300px; margin-top: 4px; text-align: left; }
+.signin-or { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--mid); }
+.signin-or::before, .signin-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.signin-code input { text-transform: uppercase; letter-spacing: 0.08em; }
+.signin-code input::placeholder { text-transform: none; letter-spacing: 0; }
 .signin-card small { margin-top: 8px; padding-top: 16px; width: 100%; border-top: 1px solid var(--line); font-size: 13px; color: var(--mid); }
 
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }

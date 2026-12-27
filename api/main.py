@@ -71,12 +71,18 @@ def health():
 @app.get("/api/config")
 def site_config():
     """What the web needs before anyone has signed in."""
-    return {"sign_in": auth.ENABLED, "google_client_id": config.GOOGLE_CLIENT_ID}
+    return {"sign_in": auth.ENABLED, "google_client_id": config.GOOGLE_CLIENT_ID,
+            "access_code": bool(config.ACCESS_CODES)}
 
 
 @app.post("/api/login/google")
 def login_google(credential: str = Body("", embed=True)):
     return auth.sign_in(credential.strip())
+
+
+@app.post("/api/login/code")
+def login_code(code: str = Body("", embed=True)):
+    return auth.sign_in_code(code)
 
 
 @app.get("/api/me")

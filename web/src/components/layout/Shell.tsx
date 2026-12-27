@@ -44,7 +44,7 @@ export default function Shell() {
         {gate.state === "checking" ? (
           <p className="soft"><Spinner />Loading</p>
         ) : gate.state === "out" ? (
-          <SignIn clientId={gate.clientId} error={gate.error} onCredential={gate.signIn} />
+          <SignIn clientId={gate.clientId} codes={gate.codes} error={gate.error} onCredential={gate.signIn} onCode={gate.signInCode} />
         ) : (
           <Outlet context={{ email: gate.email, admin: gate.admin }} />
         )}
