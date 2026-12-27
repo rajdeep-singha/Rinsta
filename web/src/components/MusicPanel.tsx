@@ -129,9 +129,9 @@ export default function MusicPanel({
     const audio = audioRef.current;
     if (!video) return;
     setNow(video.currentTime);
-    // After the last clip comes the end card: its voice is heard as it is, and no song plays under it.
+    // After the last clip comes the end card. It is silent: no song plays under it.
     const card = video.currentTime >= live.current.length;
-    video.volume = card ? 1 : live.current.matchVolume;
+    video.volume = live.current.matchVolume;
     if (!audio || !live.current.duration) return;
     audio.volume = Math.min(1, live.current.volume);
     const want = live.current.offset + video.currentTime;

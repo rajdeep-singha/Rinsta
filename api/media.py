@@ -199,11 +199,8 @@ def write_caption_png(text, position, dest, style="classic", person=""):
     return dest
 
 
-# A built reel ends on a card: one word on a dark ground, and a voice saying "Made with Rinsta".
-# The voice is a recording in the repo. Put another file in its place to change it; with no file the card is silent.
+# A built reel ends on a card: "made with" and the logo on a dark ground. It has no sound.
 OUTRO_SECONDS = 2.5
-OUTRO_VOICE = config.ROOT / "assets" / "made-with-rinsta.m4a"
-OUTRO_VOICE_AT = 0.4   # the card is up for this long before the voice
 OUTRO_LOGO = config.ROOT / "assets" / "rinsta-logo.png"   # drawn for the word RINSTA; any other word is written out
 
 
@@ -316,7 +313,7 @@ def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0, tail=
     offset is where in the song the reel begins. Below zero, the reel runs for
     that long before the song comes in. A song shorter than the reel goes round
     again, and it fades out under the last moment. tail is the end card's
-    seconds: the song is gone by then, and the card's voice is left as it is.
+    seconds: the song is gone by then, and the card is silent.
     """
     video, song, dest = Path(video), Path(song), Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -333,10 +330,10 @@ def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0, tail=
     chain = f"[1:a]{_STEREO},asetpts=N/SR/TB,volume={max(0.0, volume):.2f}"
     if offset < 0:
         chain += f",adelay={int(round(-offset * 1000))}:all=1"
-    chain += f",atrim=0:{seconds:.3f},afade=t=out:st={seconds - fade:.3f}:d={fade:.3f}"
-    if (match_volume > 0 or tail) and _has_audio(video):
-        level = f"volume='if(lt(t,{seconds:.3f}),{match_volume:.2f},1)':eval=frame" if tail else f"volume={match_volume:.2f}"
-        chain += (f"[song];[0:a]{_STEREO},{level}[game];"
+    # Silence after the song, so the sound is as long as the picture when a card follows.
+    chain += f",atrim=0:{seconds:.3f},afade=t=out:st={seconds - fade:.3f}:d={fade:.3f},apad"
+    if match_volume > 0 and _has_audio(video):
+        chain += (f"[song];[0:a]{_STEREO},volume={match_volume:.2f}[game];"
                   f"[game][song]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]")
     else:
         chain += ",alimiter=limit=0.95[a]"
@@ -354,7 +351,7 @@ def add_music(video, song, dest, offset=0.0, volume=0.8, match_volume=1.0, tail=
 def merge_vertical(paths, dest, outro=""):
     """Join the clips into one reel. Nothing is written over the cricket.
 
-    outro is the word for the end card that follows the last clip, with the voice. Empty for no card.
+    outro is the word for the silent end card that follows the last clip. Empty for no card.
     """
     paths = [Path(path) for path in paths]
     dest = Path(dest)
@@ -404,12 +401,8 @@ def merge_vertical(paths, dest, outro=""):
         write_outro_png(word, outro_png)
         cmd += ["-loop", "1", "-framerate", "30", "-t", f"{OUTRO_SECONDS:.3f}", "-i", str(outro_png)]
         filters.append(f"[{next_input}:v]scale=1080:1920,setsar=1,fps=30,format=yuv420p,fade=t=in:st=0:d=0.3[endv]")
-        if OUTRO_VOICE.exists():
-            cmd += ["-i", str(OUTRO_VOICE)]
-            filters.append(f"[{next_input + 1}:a]{_STEREO},adelay={int(OUTRO_VOICE_AT * 1000)}:all=1,apad,atrim=0:{OUTRO_SECONDS:.3f}[enda]")
-        else:
-            cmd += ["-f", "lavfi", "-t", f"{OUTRO_SECONDS:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
-            filters.append(f"[{next_input + 1}:a]{_STEREO}[enda]")
+        cmd += ["-f", "lavfi", "-t", f"{OUTRO_SECONDS:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+        filters.append(f"[{next_input + 1}:a]{_STEREO}[enda]")
         filters.append("[body][bodya][endv][enda]concat=n=2:v=1:a=1[v][a]")
     else:
         filters.append(f"{''.join(concat_in)}concat=n={len(paths)}:v=1:a=1[v][a]")

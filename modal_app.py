@@ -38,7 +38,7 @@ image = (
         "CRICREEL_TOOL_PATH": "/usr/local/bin",
     })
     .add_local_python_source("cricreel", "api")
-    # The voice on a reel's end card. cricreel/config.py takes the folder above the package as the repo.
+    # The logo on a reel's end card. cricreel/config.py takes the folder above the package as the repo.
     .add_local_dir(REPO / "assets", "/root/assets")
 )
 

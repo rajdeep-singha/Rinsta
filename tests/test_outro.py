@@ -1,4 +1,4 @@
-"""A built reel ends on a card: RINSTA, and a voice saying "Made with Rinsta". Nothing is written over the cricket."""
+"""A built reel ends on a silent card: "made with" and the Rinsta logo. Nothing is written over the cricket."""
 import numpy as np
 import pytest
 from PIL import Image
@@ -55,19 +55,13 @@ def test_the_card_draws_the_logo_for_rinsta_and_writes_any_other_word_out(tmp_pa
     assert plain[880:1040, 150:930].max() > 220 and plain[1090:1200, 480:600].max() < 60
 
 
-def test_the_voice_is_heard_on_the_card_and_a_missing_recording_leaves_it_silent(tmp_path, monkeypatch):
+def test_the_card_has_no_sound(tmp_path):
     clips = _clips(tmp_path)
-    spoken, silent = tmp_path / "spoken.mp4", tmp_path / "silent.mp4"
-    media.merge_vertical(clips, spoken, outro="RINSTA")
-    cricket = media.probe(spoken)["duration"] - CARD
-    assert media.OUTRO_VOICE.exists()
-    assert _level(spoken, cricket + media.OUTRO_VOICE_AT, 1.0) > -35   # the voice
-    assert _level(spoken, cricket + CARD - 0.4, 0.3) < -60             # then quiet to the end
-
-    monkeypatch.setattr(media, "OUTRO_VOICE", tmp_path / "nothing.m4a")
-    media.merge_vertical(clips, silent, outro="RINSTA")
-    assert abs(media.probe(silent)["duration"] - cricket - CARD) < 0.1
-    assert _level(silent, cricket + 0.2, CARD - 0.4) < -60
+    ended = tmp_path / "ended.mp4"
+    media.merge_vertical(clips, ended, outro="RINSTA")
+    cricket = media.probe(ended)["duration"] - CARD
+    assert _level(ended, cricket - 0.6, 0.4) > -40                     # the match is heard to the last clip's end
+    assert _level(ended, cricket + 0.2, CARD - 0.4) < -60              # and the card is silent
 
 
 def test_no_word_no_card(tmp_path):
@@ -78,22 +72,24 @@ def test_no_word_no_card(tmp_path):
     assert abs(media.probe(plain)["duration"] - media.probe(bare)["duration"]) < 0.1
 
 
-def test_the_song_is_gone_by_the_card_and_the_voice_stays_even_with_the_match_turned_off(tmp_path):
+def test_the_song_is_gone_by_the_card_whether_the_match_is_heard_or_not(tmp_path):
     clips = _clips(tmp_path)
     ended = tmp_path / "ended.mp4"
     media.merge_vertical(clips, ended, outro="RINSTA")
     cricket = media.probe(ended)["duration"] - CARD
     song = _song(tmp_path / "song.wav")
-    scored = media.add_music(ended, song, tmp_path / "scored.mp4", offset=8.0, volume=1, match_volume=0, tail=CARD)
-    assert abs(media.probe(scored)["duration"] - cricket - CARD) < 0.1
-    assert _level(scored, 0.2, 0.6) > -30                                              # the song, alone, under the cricket
-    voice = cricket + media.OUTRO_VOICE_AT
-    assert abs(_level(scored, voice, 1.0) - _level(ended, voice, 1.0)) < 1.5           # the card sounds as it did
-    assert _level(scored, cricket + CARD - 0.4, 0.3) < -60                             # no song under it
+    for match_volume in (0, 1):
+        scored = media.add_music(ended, song, tmp_path / f"scored{match_volume}.mp4", offset=8.0, volume=1,
+                                 match_volume=match_volume, tail=CARD)
+        assert abs(media.probe(scored)["duration"] - cricket - CARD) < 0.1
+        assert _level(scored, 0.2, 0.6) > -30                          # the song under the cricket
+        assert _level(scored, cricket + 0.2, CARD - 0.4) < -60         # and nothing under the card
+        sound = run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration",
+                     "-of", "csv=p=0", str(scored)], capture_output=True, text=True).stdout
+        assert abs(float(sound) - cricket - CARD) < 0.15               # the sound is as long as the picture
 
     without = media.add_music(ended, song, tmp_path / "without.mp4", offset=8.0, volume=1, match_volume=0)
-    assert abs(_level(without, 0.2, 0.6) - _level(scored, 0.2, 0.6)) < 1               # the same song under the cricket
-    assert _level(without, cricket + CARD - 0.4, 0.3) > -40                            # but running on under the card
+    assert _level(without, cricket + CARD - 0.4, 0.3) > -40            # which is what tail is for
 
 
 @pytest.fixture
