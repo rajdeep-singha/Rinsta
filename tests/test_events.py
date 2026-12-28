@@ -209,3 +209,9 @@ def test_boundary_resolves_a_short_bar_name():
     [six] = classify(states, [], match=match)
     assert six.kind == "six"
     assert six.player == "Vijay Choudhary"
+
+
+def test_a_card_that_came_up_before_the_ball_does_not_cut_the_clip_short():
+    # after a wicket the next batter's card comes up, and only then is the four hit: the clip runs its whole length
+    assert cut("four", 100.0, card=70.0, heard=True, sure=True) == (96.0, 100.0 + FOLLOW)
+    assert cut("four", 100.0, card=102.0, heard=True, sure=True)[1] < 100.0 + FOLLOW   # its own card still ends it

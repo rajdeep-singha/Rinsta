@@ -121,6 +121,8 @@ export default function PlayerReel({
   const [cut, setCut] = useState<ReelCut>(PLAIN);
   const [words, setWords] = useState("");
   const [asking, setAsking] = useState(false);
+  // The words the choices were last set from. Words typed since are read when the reel is made.
+  const [read, setRead] = useState("");
   // What the editor last said: the plan read back, what it cannot do, or why it could not be asked.
   const [heard, setHeard] = useState<{ said: string; cannot: string[]; trouble: string } | null>(null);
   const person = people.find((row) => row.name === name);
@@ -142,7 +144,8 @@ export default function PlayerReel({
   const extras = cutWords(cut);
   const whole = (): ReelPlan => ({ player: person?.name ?? "", role, ...plan, ...cut });
 
-  async function ask() {
+  /** Has the editor read the words and set the choices from them. Gives the plan, or null if it could not be made. */
+  async function ask(): Promise<ReelPlan | null> {
     setAsking(true);
     setHeard(null);
     try {
@@ -153,12 +156,25 @@ export default function PlayerReel({
       setRole(theirRole);
       setPlan({ seconds: length, song });
       setCut(theirCut);
+      setRead(words.trim());
       setHeard({ said: known ? answer.said : "", cannot: answer.cannot, trouble: known ? "" : "Choose a player, and the reel is cut this way." });
+      return known ? { ...answer.plan, player: known.name } : null;
     } catch (error) {
       setHeard({ said: "", cannot: [], trouble: error instanceof Error ? error.message : "The editor could not be asked." });
+      return null;
     } finally {
       setAsking(false);
     }
+  }
+
+  /** Makes the reel. Words that have not been read yet are read first, so typing them and making the reel is enough. */
+  async function make() {
+    const unread = words.trim() && words.trim() !== read;
+    const made = unread ? await ask() : whole();
+    if (!made) return;
+    onMake(made);
+    // Looking at the clips again is done once, for this reel. The next reel is not asked to do it again.
+    if (made.rectify.length) setCut((now) => ({ ...now, rectify: [] }));
   }
 
   return (
@@ -224,7 +240,7 @@ export default function PlayerReel({
           <button type="button" className="btn sm secondary" disabled={busy || asking || !words.trim()} onClick={ask}>
             {asking ? (<><Spinner />Reading</>) : "Set it up this way"}
           </button>
-          <span className="soft">Nothing is cut yet. The choices are set, and read back to you.</span>
+          <span className="soft">Reads your words back without cutting anything. Make the reel reads them too.</span>
         </div>
         {heard?.said ? <p className="soft" style={{ margin: 0 }}>{heard.said}</p> : null}
         {heard?.trouble ? <p className="soft bad" style={{ margin: 0 }}>{heard.trouble}</p> : null}
@@ -248,13 +264,9 @@ export default function PlayerReel({
             type="button"
             className="btn"
             disabled={busy || asking || !theirs.length}
-            onClick={() => {
-              onMake(whole());
-              // Looking at the clips again is done once, for this reel. The next reel is not asked to do it again.
-              if (cut.rectify.length) setCut({ ...cut, rectify: [] });
-            }}
+            onClick={make}
           >
-            {starting ? (<><Spinner />Starting</>) : "Make the reel"}
+            {asking ? (<><Spinner />Reading</>) : starting ? (<><Spinner />Starting</>) : "Make the reel"}
           </button>
           <span className="soft">
             {count(theirs.length, "moment", "moments")}, about {Math.round(seconds)}s

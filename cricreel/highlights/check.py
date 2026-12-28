@@ -12,8 +12,9 @@ that time by the same rule as every other clip. A ball found near the edge of
 the sheet is looked at again with it in the middle. When no ball is bowled in
 the sheet at all, a longer stretch is shown, two frames a second, back to the
 bar's last change, and then the place it points at is looked at closely. A
-moment whose ball still cannot be found is marked unseen, and a reel made in
-one go leaves it out: a clip with no ball in it is worse than no clip.
+moment whose ball still cannot be found is marked unseen and keeps the clip the
+sound gave it. It stays in a reel: the model can be wrong, and a wicket missing
+from a bowler's reel is worse than a clip that needs a trim.
 
 Someone who watches a reel and says a clip is still not right gets a closer
 look at it: close() shows the seconds round the ball again and asks two things,
@@ -30,6 +31,8 @@ import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
+
 from cricreel.highlights import framing
 from cricreel.highlights.events import cut
 from cricreel.run import tool_env
@@ -38,16 +41,29 @@ STEP = 0.25        # seconds between frames when a ball is being placed
 WIDE_STEP = 0.5    # and when a longer stretch is searched for it
 COLS = 8           # frames across a sheet
 TILE = (240, 210)  # one frame on the sheet, in pixels
-SHARE = 0.375      # how much of the picture's width a frame takes: the pitch, the bowler's run and the keeper
+# A frame is cut to where the cricket is, so the players are as big on the sheet as they can be. Up and down
+# that is the band of the picture things move in round the balls: a camera set low has the pitch in the bottom
+# third under a lot of sky, one set high has it in the middle.
+BAND = (framing.TOP, framing.BAR)  # the band when nothing can be measured
+BAND_FROM, BAND_TO = 0.10, 0.92    # movement above and below these is the sky's and the score bar's
+BAND_HOLDS = 0.85                  # the band is the narrowest that holds this much of the movement
+BAND_PAD = 0.06                    # widened by this much of the picture each side
+BAND_LEAST, BAND_MOST = 0.40, 0.70  # and it is between these shares of the picture's height
+BAND_FROM_MOMENTS = 12             # measured on this many moments, spread through the match
+BAND_ROUND = (3.0, 2.0)            # in the seconds before and after each one's ball
 # Seconds shown before and after the time a moment has. A wicket's time is the
 # shout, which can be seconds late, so more is shown before it.
 SPAN = {"wicket": (8.5, 3.5), "six": (6.0, 4.0), "four": (6.0, 4.0)}
 EDGE = 2.0         # a ball found this near either end of the sheet is looked at again, in the middle
 AROUND = (5.0, 5.0)  # what that second look shows each side of it
-BACK = 28.0        # the longer stretch reaches this far before the moment's time
-BEFORE_BAR = 10.0  # but not more than this before the bar's last change: that is the ball before
-AHEAD = 4.0        # and this far after the moment's time
-MOST = 64          # frames on the biggest sheet
+# With no ball where the sound put it, the whole wait is searched: one ball is bowled between two changes of the bar.
+BEFORE_NEXT = 3.0  # the wait ends this long before the bar changed for this ball. A card is not trusted to end it:
+                   # the card that comes up after a wicket can be the next batter's, long before the ball
+WAIT = 180.0       # and it is no longer than this, counted back from there
+BEFORE_BAR = 10.0  # last of all, this long before the bar's earlier change is looked at, because a scorer can enter the
+                   # ball before late. Last, because the ball before is in it and can be taken for this one
+MOST = 64          # frames on the biggest sheet: the wait is searched a sheet at a time, nearest the sound's time first
+JOIN = 2.0         # each of those sheets runs this far into the next
 AGREE = 1.0        # a ball seen this near the bat that was heard is that ball: the bat's time, the finer of the two, is kept
 WORKERS = 6        # moments looked at at once
 CLOSE = (6.0, 4.0)  # a close look shows this long before and after the ball it has
@@ -59,10 +75,21 @@ class Unclear(ValueError):
     """The model's answer had no frame number in it and did not say there was no ball."""
 
 
-def frames(video, start, count, step, x=0.5):
-    """`count` JPEG frames from `start`, `step` seconds apart, cut to the pitch and shrunk to a tile."""
-    width = f"ih*{framing.BAR - framing.TOP:.3f}*{TILE[0] / TILE[1]:.4f}"
-    crop = f"crop=min(iw\\,{width}):ih*{framing.BAR - framing.TOP:.3f}:(iw-min(iw\\,{width}))*{min(1.0, max(0.0, x)):.3f}:ih*{framing.TOP:.3f}"
+def _view(view):
+    """(where across, top of the band, bottom of the band) from a view, which may be only where across."""
+    if isinstance(view, (tuple, list)):
+        return float(view[0]), float(view[1]), float(view[2])
+    return float(view), BAND[0], BAND[1]
+
+
+def frames(video, start, count, step, view=0.5):
+    """`count` JPEG frames from `start`, `step` seconds apart, cut to where the cricket is and shrunk to a tile.
+
+    view is where the cricket is: how far across the picture, or (across, top, bottom) with the band it is played in.
+    """
+    x, top, bottom = _view(view)
+    width = f"ih*{bottom - top:.3f}*{TILE[0] / TILE[1]:.4f}"
+    crop = f"crop=min(iw\\,{width}):ih*{bottom - top:.3f}:(iw-min(iw\\,{width}))*{min(1.0, max(0.0, x)):.3f}:ih*{top:.3f}"
     proc = subprocess.run(
         ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-t", f"{count * step + step:.3f}", "-i", str(video),
          "-an", "-vf", f"fps={1 / step:.4f},{crop},scale={TILE[0]}:{TILE[1]}",
@@ -115,10 +142,12 @@ def brief(kind, how, count, step):
         f"The picture is {count} frames of a cricket match, {step:g} seconds apart, in order left to right and top to bottom. "
         "Each frame has its number in its top left corner. The camera does not move and looks down the pitch: the bowler "
         "runs in from one end and bowls to the batter on strike at the other, who may be the near one or the far one. "
-        f"Somewhere in these frames a ball is bowled and {what}.\n\n"
+        f"A ball is being looked for on which {what}. It was put near the middle of these frames by its sound, "
+        "which is sometimes wrong, so it may not be in them at all.\n\n"
         "Find the frame in which the ball reaches the batter: the bat meeting the ball, or, if the bat misses, the ball "
         "passing the batter or hitting the stumps. The bowler lets the ball go about half a second before that, with the "
-        "arm coming over. People walking, a batter tapping the bat, or a practice swing with no bowler running in, is not the ball. "
+        "arm coming over. People walking, a batter coming in or taking guard, a batter tapping the bat, a practice swing "
+        "with no bowler running in, or a scorecard over the picture, is not the ball. "
         "If more than one ball is bowled, take the one that fits what happened.\n\n"
         'Answer with JSON only: {"released": <frame the bowler lets go of the ball>, "frame": <frame the ball reaches the batter>}. '
         'If no ball is bowled anywhere in these frames, answer {"frame": null}.'
@@ -194,27 +223,52 @@ def look(video, kind, how, start, count, step, see, x=0.5):
     return None if frame is None else round(start + (frame - 1) * step, 2)
 
 
+def _sheets(low, high):
+    """[low, high] as (start, frames) sheets: as few as hold it, the same length, each running JOIN into the next."""
+    if high - low < WIDE_STEP * 2:
+        return []
+    count = max(1, int(math.ceil((high - low) / (MOST * WIDE_STEP - JOIN))))
+    each = (high - low) / count
+    some = min(MOST, int(math.ceil((each + JOIN) / WIDE_STEP)))
+    return [(round(low + index * each, 2), some) for index in range(count)]
+
+
+def stretches(event, shown):
+    """The wait this moment's ball was bowled in, as (start, frames) sheets in the order to look at them.
+
+    From the bar's change before this moment to its change for it, the sheet nearest the sound's time first; then
+    the seconds before that earlier change. shown is (start, end) of what has been looked at already: a sheet
+    wholly inside it is left out.
+    """
+    high = max(event.t - BEFORE_NEXT, shown[1])
+    low = max(0.0, high - WAIT)
+    since = min(max(low, event.after), shown[0]) if event.after else min(low, shown[0])
+    wait = sorted(_sheets(since, high), key=lambda sheet: abs(sheet[0] + sheet[1] * WIDE_STEP / 2 - event.ball))
+    before = _sheets(max(low, event.after - BEFORE_BAR), event.after + JOIN) if event.after and event.after > low else []
+    inside = lambda sheet: shown[0] <= sheet[0] and sheet[0] + sheet[1] * WIDE_STEP <= shown[1]
+    return [sheet for sheet in wait + before if not inside(sheet)]
+
+
 def find(video, event, see, x=0.5):
     """The second this moment's ball reaches the batter, or None when no ball could be found for it."""
     before, after = SPAN.get(event.kind, SPAN["four"])
     start, count = max(0.0, event.ball - before), int(round((before + after) / STEP))
     found = look(video, event.kind, event.how, start, count, STEP, see, x)
+    if found is not None and (found - start < EDGE or start + count * STEP - found < EDGE):
+        # Too near the edge to see the run-up, or what came of it. Once more, with it in the middle: a ball
+        # that is not there when it can be seen whole was never there.
+        found = look(video, event.kind, event.how, found - AROUND[0], int(round(sum(AROUND) / STEP)), STEP, see, x)
     if found is None:
-        # No ball where the sound put it. Search the wait since the bar last changed, then look closely where that points.
-        low = event.ball - BACK
-        if event.after:
-            low = max(low, event.after - BEFORE_BAR)
-        low = max(0.0, min(low, event.ball - before))
-        some = min(MOST, int(math.ceil((event.ball + AHEAD - low) / WIDE_STEP)))
-        found = look(video, event.kind, event.how, low, some, WIDE_STEP, see, x)
-        if found is None:
-            return None
-        return look(video, event.kind, event.how, found - AROUND[0], int(round(sum(AROUND) / STEP)), STEP, see, x)
-    if found - start < EDGE or start + count * STEP - found < EDGE:
-        # Too near the edge to see the run-up, or what came of it. Once more, with it in the middle.
-        again = look(video, event.kind, event.how, found - AROUND[0], int(round(sum(AROUND) / STEP)), STEP, see, x)
-        if again is not None:
-            found = again
+        # No ball where the sound put it. Search the wait between the bar's two changes, a sheet at a time,
+        # and look closely wherever a ball is seen. A sheet that shows one the close look cannot find is passed over.
+        for low, some in stretches(event, (start, start + count * STEP)):
+            wide = look(video, event.kind, event.how, low, some, WIDE_STEP, see, x)
+            if wide is None:
+                continue
+            found = look(video, event.kind, event.how, wide - AROUND[0], int(round(sum(AROUND) / STEP)), STEP, see, x)
+            if found is not None:
+                return found
+        return None
     return found
 
 
@@ -257,8 +311,7 @@ def place_close(event, runup, found):
     """Cut a moment from the run-up that was seen on a close look. Returns True when its clip changed."""
     was = (event.start, event.end)
     if found is None:
-        event.checked = "unseen"
-        return False
+        return False  # nothing was seen this time: the clip is left as it was, not thrown out
     by_bat = event.heard and event.kind != "wicket"
     if abs(found - event.ball) > (AGREE if by_bat else 0.0):
         event.ball = found
@@ -304,17 +357,59 @@ def place(event, found):
     return moved
 
 
-def where(video, events):
-    """{event index: where across the picture its cricket is}, each steadied by the moments round it."""
+def band(video, events):
+    """(top, bottom) of the band of the picture the cricket is played in, as shares of its height.
+
+    It is where things move in the seconds round the balls: the bowler, the bat, the keeper. Measured on a few
+    moments spread through the match, because the camera stands still.
+    """
+    timed = [event for event in events if event.ball is not None]
+    if not timed:
+        return BAND
+    some = [timed[int(index)] for index in np.linspace(0, len(timed) - 1, min(len(timed), BAND_FROM_MOMENTS))]
+
     def one(event):
         try:
-            return framing.find(video, event.start, event.end, event.ball, SHARE)
+            views = framing._views(video, max(0.0, event.ball - BAND_ROUND[0]), sum(BAND_ROUND))
+        except Exception:
+            return np.zeros(framing.H)
+        if len(views) < 2:
+            return np.zeros(framing.H)
+        return (np.abs(np.diff(views.astype(np.int16), axis=0)) > framing.MOVED).sum(axis=(0, 2)).astype(float)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows = np.sum(list(pool.map(one, some)), axis=0)
+    first, last = int(framing.H * BAND_FROM), int(framing.H * BAND_TO)
+    rows = rows[first:last]
+    if rows.sum() <= 0:
+        return BAND
+    sums = np.concatenate(([0.0], np.cumsum(rows)))
+    best = (0, len(rows))
+    for top in range(len(rows)):
+        # the first row from `top` by which the band holds enough of the movement
+        bottom = int(np.searchsorted(sums, sums[top] + BAND_HOLDS * rows.sum()))
+        if bottom <= len(rows) and bottom - top < best[1] - best[0]:
+            best = (top, bottom)
+    top, bottom = (first + best[0]) / framing.H - BAND_PAD, (first + best[1]) / framing.H + BAND_PAD
+    middle, height = (top + bottom) / 2, min(BAND_MOST, max(BAND_LEAST, bottom - top))
+    top = min(max(0.0, middle - height / 2), BAND_TO - height)
+    return round(top, 3), round(top + height, 3)
+
+
+def where(video, events):
+    """For each moment, where its cricket is in the picture: (how far across, top of the band, bottom of the band)."""
+    top, bottom = band(video, events)
+    share = min(1.0, (bottom - top) * TILE[0] / TILE[1] * 9 / 16)  # a frame's width, as a share of a 16:9 picture's
+
+    def one(event):
+        try:
+            return framing.find(video, event.start, event.end, event.ball, share)
         except Exception:
             return framing.MIDDLE
     with ThreadPoolExecutor(max_workers=4) as pool:
         each = list(pool.map(one, events))
     moments = [(event.t, x) for event, x in zip(events, each)]
-    return [framing.steady(event.t, moments) for event in events]
+    return [(framing.steady(event.t, moments), top, bottom) for event in events]
 
 
 def settle(video, events, see, workers=WORKERS):

@@ -26,7 +26,7 @@ from cricreel.names import _edit, match_player, norm
 
 # Raise this whenever the way moments are found or timed changes. Moments and
 # clips made by an older number are treated as out of date.
-DETECTOR = 8
+DETECTOR = 9
 
 # A clip is the whole ball: the bowler running in, the ball, what came of it,
 # and a few seconds of that before the card would come up.
@@ -133,7 +133,7 @@ def cut(kind, ball, card=None, heard=False, seen=True, how="", sure=False, runup
     if runup is not None:
         lead = min(LEAD, max(LEAD_LEAST, ball - runup + RUN_UP))
     end = ball + follow
-    if card is not None:
+    if card is not None and card > ball:  # a card that came up before the ball is another ball's, and ends nothing
         end = max(ball + SHORTEST, min(end, card - CARD_CLEAR))
     return max(0.0, round(ball - lead, 2)), round(end, 2)
 

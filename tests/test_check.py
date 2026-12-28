@@ -62,12 +62,40 @@ def test_a_ball_that_cannot_be_found_is_marked_and_left_as_it_was():
     assert six.checked == "unseen" and (six.ball, six.start, six.end) == was
 
 
-def test_a_reel_made_in_one_go_leaves_out_a_ball_nobody_could_find():
+def test_a_reel_made_in_one_go_keeps_a_ball_nobody_could_find():
+    # the check can be wrong, and a wicket missing from a bowler's reel is worse than a clip that needs a trim
     rows = [{"id": "a", "kind": "six", "t": 10.0, "start": 6.0, "end": 14.0, "player": "Khan", "checked": "seen", "score": 1},
             {"id": "b", "kind": "six", "t": 50.0, "start": 46.0, "end": 54.0, "player": "Khan", "checked": "unseen", "score": 9},
             {"id": "c", "kind": "four", "t": 90.0, "start": 86.0, "end": 94.0, "player": "Khan", "checked": "", "score": 1}]
-    assert [row["id"] for row in pick(rows)] == ["a", "c"]
-    assert [row["id"] for row in pick(rows[1:2])] == ["b"]  # unless it is all there is
+    assert [row["id"] for row in pick(rows)] == ["a", "b", "c"]
+
+
+def test_a_close_look_that_finds_no_ball_leaves_the_clip_as_it_was():
+    out = event("wicket", 100.0, how="bowled")
+    check.place(out, 100.0)
+    was = (out.ball, out.start, out.end, out.checked)
+    assert check.place_close(out, None, None) is False
+    assert (out.ball, out.start, out.end, out.checked) == was   # still "seen": not marked, not left out of a reel
+
+
+def test_the_wait_between_the_bar_changes_is_searched_and_the_seconds_before_it_last():
+    # the bar changed at 22 and again at 52: one ball was bowled between. 34 to 44 has been looked at
+    six = event("six", 40.0, after=22.0)
+    assert check.stretches(six, (34.0, 44.0)) == [(22.0, 58), (12.0, 28)]
+    # three minutes of waiting is six sheets, none longer than 64 frames, the one with the sound's time in it first
+    out = event("wicket", 200.0, after=100.0)
+    out.t = 330.0
+    sheets = check.stretches(out, (191.5, 203.5))
+    assert len(sheets) == 6 and max(some for _, some in sheets) <= check.MOST
+    assert min(start for start, _ in sheets) == 147.0 and sheets[0][0] < 200.0 < sheets[0][0] + sheets[0][1] * 0.5
+
+
+def test_a_card_that_came_up_before_the_ball_does_not_end_the_search():
+    # a wicket, then the next batter's card at 93, and only then the four, entered at 141. The sound, held back by
+    # the card, put it at 70: the search runs on to the bar's change, and looks at the ball before the wicket last
+    four = event("four", 70.0, after=63.0, card=93.4)
+    four.card_seen, four.t = True, 141.0
+    assert check.stretches(four, (64.0, 74.0)) == [(63.0, 54), (88.0, 54), (113.0, 54), (53.0, 28)]
 
 
 pytestmark_video = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
@@ -126,21 +154,43 @@ def test_a_ball_at_the_edge_of_the_sheet_is_looked_at_again_in_the_middle(video)
 
 
 @pytestmark_video
+def test_a_ball_at_the_edge_that_is_gone_on_the_second_look_was_never_there(video):
+    # frame 38 is near the end of the sheet. Shown again in the middle there is no ball: the wait is searched instead
+    six = event("six", 40.0, after=22.0)
+    model = Model('{"frame": 38}', '{"frame": null}', '{"frame": 9}', '{"frame": 21}')
+    assert check.find(video, six, model) == (22.0 + 8 * 0.5) - 5.0 + 20 * 0.25 == 26.0
+    assert "58 frames" in model.shown[2][0]
+
+
+def test_the_question_does_not_say_the_ball_is_there():
+    words = check.brief("four", "", 40, 0.25)
+    assert "may not be in them at all" in words and '{"frame": null}' in words and "a scorecard over the picture" in words
+
+
+@pytestmark_video
 def test_with_no_ball_on_the_sheet_the_wait_since_the_bar_changed_is_searched(video):
     # the sound was wrong: the six was played a few seconds before the bar's last change, far from where it was put
     six = event("six", 40.0, after=22.0)
-    model = Model('{"frame": null}', '{"frame": 9}', '{"frame": 21}')
+    model = Model('{"frame": null}', '{"frame": null}', '{"frame": 9}', '{"frame": 21}')
     found = check.find(video, six, model)
-    wide = model.shown[1][0]
-    assert "0.5 seconds apart" in wide and "64 frames" in wide  # from ten seconds before the bar changed to four after the time it had
+    assert "0.5 seconds apart" in model.shown[1][0] and "58 frames" in model.shown[1][0] and "28 frames" in model.shown[2][0]
+    # nothing in the wait since the bar changed; the seconds before that change have it
     assert found == (12.0 + 8 * 0.5) - 5.0 + 20 * 0.25 == 16.0
     assert check.place(six, found) and six.start == 16.0 - LEAD
 
 
 @pytestmark_video
+def test_a_ball_the_close_look_cannot_find_does_not_end_the_search(video):
+    six = event("six", 40.0, after=22.0)
+    # the nearest sheet shows a ball the close look round it cannot find: the other sheet is still looked at
+    model = Model('{"frame": null}', '{"frame": 5}', '{"frame": null}', '{"frame": 9}', '{"frame": 21}')
+    assert check.find(video, six, model) == 16.0
+
+
+@pytestmark_video
 def test_no_ball_anywhere_is_unseen(video):
     six = event("six", 40.0, after=22.0)
-    assert check.find(video, six, Model('{"frame": null}', '{"frame": null}')) is None
+    assert check.find(video, six, Model('{"frame": null}', '{"frame": null}', '{"frame": null}')) is None
 
 
 @pytestmark_video
@@ -186,7 +236,7 @@ def test_rectify_looks_closely_and_searches_again_when_the_ball_is_not_there(vid
         if "is out" in words:
             return '{"runup": 17, "frame": 25}'   # the sheet starts six seconds before: frame 25 is the ball, 17 two seconds before
         model.six.append(words)
-        return ['{"frame": null}', '{"frame": null}', '{"frame": 9}', '{"frame": 21}', '{"runup": 15, "frame": 25}'][len(model.six) - 1]
+        return ['{"frame": null}', '{"frame": null}', '{"frame": null}', '{"frame": 9}', '{"frame": 21}', '{"runup": 15, "frame": 25}'][len(model.six) - 1]
     model.six = []
     assert check.rectify(video, [first, second], model, workers=1) == 2
     assert (first.ball, first.runup, first.start, first.checked) == (20.0, 18.0, 18.0 - RUN_UP, "close")

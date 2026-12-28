@@ -39,9 +39,10 @@ def pick(rows, seconds=0, player="", role="both", kinds=(), dismissals=(), drop=
     kinds keeps only those kinds of moment, dismissals only wickets that fell that way, and
     drop leaves out the moments with those ids. Empty, each keeps everything.
 
-    A moment timed only to a window is half a minute of guessing, and one whose
-    ball was looked for in the picture and not found is a clip of nothing, so
-    both are left out unless nothing else was found. One too long for what is left is passed
+    A moment timed only to a window is half a minute of guessing, so it is left
+    out unless nothing else was found. A moment whose ball the check could not
+    find stays in: the check can be wrong, and a wicket missing from a
+    bowler's reel is worse than a clip that needs a trim. One too long for what is left is passed
     over, and a shorter one further down may still go in. If fewer than two
     fit, the best two are the reel all the same.
     """
@@ -53,7 +54,7 @@ def pick(rows, seconds=0, player="", role="both", kinds=(), dismissals=(), drop=
         rows = [row for row in rows if row.get("kind") != "wicket" or row.get("how") in dismissals]
     if drop:
         rows = [row for row in rows if row.get("id") not in drop]
-    sure = [row for row in rows if row.get("confidence") != "window" and row.get("checked") != "unseen"]
+    sure = [row for row in rows if row.get("confidence") != "window"]
     best = _turns(sure or list(rows))
     if seconds and seconds > 0:
         kept, total = [], 0.0
