@@ -5,7 +5,7 @@ export type HighlightsStatus = "idle" | "running" | "ready" | "failed";
 export type Tier = "S" | "A" | "B";
 export type EventKind = "wicket" | "six" | "four" | "other";
 export type CaptionPosition = "top" | "center" | "bottom";
-export type CaptionStyle = "classic" | "boxed" | "outline" | "highlight" | "bar";
+export type CaptionStyle = "classic" | "boxed" | "outline" | "highlight" | "bar" | "tag";
 export type ClipEffect = "none" | "fade";
 
 export type Clip = {
@@ -53,16 +53,33 @@ export type Project = {
   auto: AutoReel | null;
 };
 
-/** batting is the sixes and fours a player hit, bowling the wickets they took. */
-export type ReelRole = "batting" | "bowling" | "both";
+/** batting is the sixes and fours a player hit, bowling the wickets they took, fielding the catches, stumpings and run outs that were theirs. */
+export type ReelRole = "batting" | "bowling" | "fielding" | "both";
+export type Dismissal = "caught" | "bowled" | "lbw" | "stumped" | "run_out" | "caught_and_bowled";
+
+/** How a reel is cut, beyond whose it is. Set by telling the editor in words. As cricreel/highlights/plan.py. */
+export type ReelCut = {
+  kinds: EventKind[];        // empty is every kind
+  dismissals: Dismissal[];   // empty is every wicket
+  drop: string[];            // ids of moments left out
+  order: "match" | "best_first" | "best_last";
+  catches: "wide" | "pitch"; // wide: an outfield catch cuts to the whole picture, to show the fielder
+  captions: "tag" | "card" | "none"; // tag: 4, 6 or OUT on each clip. card: the scorecard's line.
+  fade: boolean;
+  pace: "normal" | "tight";
+  sound: "both" | "music" | "match";
+};
 
 /** A player's reel, made in one go. seconds is how long it may be, 0 for every moment; song is one from the library, or "". */
-export type ReelPlan = { player: string; role: ReelRole; seconds: number; song: string };
+export type ReelPlan = { player: string; role: ReelRole; seconds: number; song: string } & ReelCut;
+
+/** What the editor made of someone's words: the plan, the plan read back, and what was asked that a reel cannot do. */
+export type EditAnswer = { plan: ReelPlan; said: string; cannot: string[] };
 
 /** A player's reel being made in one go. step says how far the work has got. */
 export type AutoReel = {
   status: "running" | "done" | "failed";
-  step: "" | "cutting" | "music";
+  step: "" | "checking" | "cutting" | "music";
   error: string;
   plan: ReelPlan;
 };
@@ -89,6 +106,9 @@ export type HighlightEvent = {
   over: string;
   player: string;
   bowler: string;
+  how: Dismissal | "";   // a wicket: how it fell
+  fielder: string;       // who caught it, stumped it or ran them out
+  checked: "" | "seen" | "unseen"; // seen: the ball was found in the picture; unseen: looked for and not found
   caption: string;
   innings: number;
   confidence: Confidence;

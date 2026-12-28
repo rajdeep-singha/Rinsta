@@ -121,5 +121,5 @@ def settle(video, events, peaks):
         if event.ball > entered(event.kind, at, event.after)[1]:
             # What was taken for the ball was the card, or the wait before it.
             event.ball, event.motion = before_card(peaks, at, event.after, event.kind)
-        event.start, event.end = cut(event.kind, event.ball, at, seen=bool(event.motion))
+        event.start, event.end = cut(event.kind, event.ball, at, seen=bool(event.motion), how=event.how)
     return seen

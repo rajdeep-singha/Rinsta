@@ -15,7 +15,9 @@ before the full-screen OUT / 4 / 6 card when the stream shows one. A clip is
 that ball from the bowler's run-up to a few seconds after it and stops before
 the card, so a reel is the cricket and nothing else. With the video to hand, cricreel.highlights.card then looks
 for the card in the picture itself and cricreel.highlights.sound listens for
-the bat, and each clip is moved onto what they find.
+the bat, and each clip is moved onto what they find. Last,
+cricreel.highlights.check shows each ball to the editor's model, which says
+which frame it reaches the batter in, and the clip is cut round that.
 """
 from dataclasses import dataclass
 
@@ -24,14 +26,18 @@ from cricreel.names import _edit, match_player, norm
 
 # Raise this whenever the way moments are found or timed changes. Moments and
 # clips made by an older number are treated as out of date.
-DETECTOR = 6
+DETECTOR = 8
 
 # A clip is the whole ball: the bowler running in, the ball, what came of it,
 # and a few seconds of that before the card would come up.
 LEAD = 4.0         # seconds kept before the bat meets the ball: the run-up and the delivery
 FOLLOW = 4.0       # seconds kept after it: the ball on its way to the rope, and the batters seeing it go
-WICKET_LEAD = 4.0
+WICKET_LEAD = 5.0   # a wicket is timed by the shout that follows it, a second or so less surely than a boundary by its bat
 WICKET_FOLLOW = 6.0  # a wicket keeps more after it: the appeal, the finger, the huddle
+# A stumping or a run out is given by the square-leg umpire, so the shout can come seconds after the ball.
+GIVEN_LATE = {"stumped": 3.0, "run_out": 3.0}
+# A catch comes down seconds after the bat, and then whoever took it comes in to the bowler.
+HELD_ON = {"caught": 2.0}
 SHORTEST = 1.0     # a clip runs at least this long past the ball, card or no card
 SWING = 0.7        # the pitch moves most a little after the bat meets the ball
 UNHEARD = 1.0      # timed by movement alone, the ball is more often earlier than later: the clip leans that way
@@ -80,8 +86,11 @@ class Event:
     after: float = 0.0          # the bar's previous update; the ball came after it
     ball: float | None = None   # when the bat met the ball, or None when the time was only worked out
     card: float | None = None   # when the full-screen OUT / 4 / 6 card came up, if the stream showed one
-    heard: bool = False         # the ball time is the sound of the bat, not only the movement
+    heard: bool = False         # the ball time is the sound of the bat, or for a wicket the fielders' shout, not only the movement
     card_seen: bool = False     # the card time was seen in the picture, not worked out from the movement
+    how: str = ""               # a wicket's kind from the card: caught, bowled, lbw, stumped, run_out, caught_and_bowled
+    fielder: str = ""           # who caught it, stumped it or ran them out, when the card says
+    checked: str = ""           # seen: the ball was looked for in the picture and found. unseen: looked for, not found. "": not looked at
 
 
 def event_key(event):
@@ -101,13 +110,18 @@ def ball_time(event):
     return round(get("start", 0.0) + (7.0 if get("kind") == "wicket" else 4.0), 2)
 
 
-def cut(kind, ball, card=None, heard=False, seen=True):
+def cut(kind, ball, card=None, heard=False, seen=True, how="", sure=False):
     """Where a clip starts and ends for a ball played at `ball`: the run-up to a few seconds after, and none of the card.
 
     heard: the time is the sound of the bat. seen: the pitch was seen to move for this ball.
+    how: a wicket's kind, when the card gives it.
+    sure: the ball was found in the picture itself, so the run-up needs no slack for a time that may be out.
     """
-    lead, follow = (WICKET_LEAD, WICKET_FOLLOW) if kind == "wicket" else (LEAD, FOLLOW)
-    if kind != "wicket" and not heard:
+    lead, follow = (LEAD, FOLLOW)
+    if kind == "wicket":
+        lead = LEAD if sure else WICKET_LEAD + GIVEN_LATE.get(how, 0.0)
+        follow = WICKET_FOLLOW + HELD_ON.get(how, 0.0)
+    elif not heard and not sure:
         lead, follow = (lead + UNHEARD, follow - UNHEARD) if seen else (GUESS, GUESS)
     end = ball + follow
     if card is not None:
@@ -200,7 +214,7 @@ def _ball_time(peaks, t, after=None, max_lag=MAX_LAG):
     return round(max(low, t - FALLBACK), 2), 0.0, None
 
 
-def _span(peaks, t, after, confidence, kind, max_lag=MAX_LAG):
+def _span(peaks, t, after, confidence, kind, max_lag=MAX_LAG, how=""):
     """What is known of when an event at t was played: its clip, the movement, the ball, the card."""
     if confidence == "window":
         # Somewhere in here. The clip is long because the ball could not be placed.
@@ -208,7 +222,7 @@ def _span(peaks, t, after, confidence, kind, max_lag=MAX_LAG):
         return {"start": start, "end": end, "motion": 0.0, "ball": None, "card": None}
     moved, motion, card = _ball_time(peaks, t, after, max_lag)
     ball = round(moved - SWING, 2) if motion else moved
-    start, end = cut(kind, ball, card, seen=bool(motion))
+    start, end = cut(kind, ball, card, seen=bool(motion), how=how)
     return {"start": start, "end": end, "motion": motion, "ball": ball, "card": card}
 
 
@@ -336,14 +350,15 @@ def _fill_from_card(states, events, peaks, people, inn):
     return added
 
 
-def _wicket(peaks, t, after, confidence, state, number, player, player_runs, bowler, how, over=""):
+def _wicket(peaks, t, after, confidence, state, number, player, player_runs, bowler, how, over="", kind="", fielder=""):
+    """how is the card's line, as written. kind and fielder are what it says: caught, and by whom."""
     tail = how or (f"b {bowler}" if bowler else "out")
     return Event(
-        kind="wicket", t=round(t, 2), **_span(peaks, t, after, confidence, "wicket", WICKET_LAG),
+        kind="wicket", t=round(t, 2), **_span(peaks, t, after, confidence, "wicket", WICKET_LAG, how=kind),
         over=over or state["over"], runs=state["runs"], wickets=state["wickets"],
         player=player, player_runs=player_runs, bowler=bowler,
         detail=f"{player} {tail}".strip(), d_runs=0,
-        innings=number, confidence=confidence, after=after,
+        innings=number, confidence=confidence, after=after, how=kind, fielder=fielder,
     )
 
 
@@ -375,6 +390,8 @@ def _wickets_from_card(states, peaks, people, inn):
         events.append(_wicket(
             peaks, t, after, confidence, state, inn.number, fall.name,
             batter.runs if batter else 0, bowler, dismissal.raw if dismissal else "", fall.over,
+            kind=dismissal.kind if dismissal else "",
+            fielder=_person_name(dismissal.fielder, people) if dismissal and dismissal.fielder else "",
         ))
     return events
 

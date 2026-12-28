@@ -9,6 +9,7 @@ const STYLES: { id: CaptionStyle; label: string }[] = [
   { id: "outline", label: "Outline" },
   { id: "highlight", label: "Highlight" },
   { id: "bar", label: "Bar" },
+  { id: "tag", label: "Badge" },
 ];
 const POSITIONS: CaptionPosition[] = ["top", "center", "bottom"];
 const EFFECTS: ClipEffect[] = ["none", "fade"];

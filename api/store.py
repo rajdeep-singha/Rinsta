@@ -20,7 +20,7 @@ from cricreel.workspace import WORKSPACES, key_for
 LOCK = threading.Lock()
 SAFE = re.compile(r"^[\w-]{1,80}$")
 POSITIONS = {"top", "center", "bottom"}
-STYLES = {"classic", "boxed", "outline", "highlight", "bar"}
+STYLES = {"classic", "boxed", "outline", "highlight", "bar", "tag"}
 EFFECTS = {"none", "fade"}
 
 
@@ -127,12 +127,19 @@ def _resync_clips(project_id, rows):
                 gone.append(clip["id"])
                 continue
             clip["shot"], clip["label"] = ball_time(row), row.get("caption") or ""
-            if clip.get("caption") and clip["caption"] == clip["label"]:
+            if clip.get("caption_auto") == "card":
+                # A plan asked for the scorecard's line on the clip: it follows the line.
+                if clip.get("caption") != clip["label"]:
+                    clip["caption"], clip["exported"] = clip["label"], False
+                    moved.add(clip["id"])
+            elif not clip.get("caption_auto") and clip.get("caption") and clip["caption"] == clip["label"]:
                 # The stock caption nobody reworded. Moments no longer come with one burned in.
                 clip["caption"], clip["exported"] = "", False
                 moved.add(clip["id"])
             if (clip["start"], clip["end"]) != (round(row["start"], 3), round(row["end"], 3)):
                 clip["start"], clip["end"] = round(row["start"], 3), round(row["end"], 3)
+                # A plan's whole picture was timed to the old ball. Making the reel again sets it.
+                clip["wide_from"] = None
                 clip["exported"] = False
                 moved.add(clip["id"])
         _write(_clips_file(project_id), clips)
@@ -268,6 +275,7 @@ def _detect(project_id):
                 highlights.settle(source_path(project_id), events, scan["peaks"])
             except Exception:
                 pass  # the moments keep the times the movement gave
+            _look_over(source_path(project_id), events)
         rows = []
         for event in events:
             row = asdict(event)
@@ -291,6 +299,49 @@ def _detect(project_id):
         _set_highlights(project_id, "ready")
     except Exception as exc:
         _set_highlights(project_id, "failed", str(exc) or "Could not read the match.")
+
+
+# ---------- each ball looked at before anyone watches the clip ----------
+
+def _look_over(video, events):
+    """Show each moment's ball to the editor's model and cut its clip round the ball it sees.
+
+    This is the check someone would make by watching every clip: is the shot in
+    it, and does it start on the run-up. With no editor set up, or one that
+    cannot be reached, the moments keep the times the sound gave them.
+    """
+    from cricreel import editor
+    from cricreel.highlights import check
+    if not editor.ready():
+        return None
+    try:
+        return check.settle(video, events, editor.see)
+    except Exception:
+        return None
+
+
+def _check_moments(project_id, ids):
+    """Look at the ball of these moments, where nobody has yet, before a reel is made of them.
+
+    Finding the moments looks at every ball. This is for the ones it could not
+    ask about then: the editor was not set up, or was busy. Returns how many were looked at.
+    """
+    from dataclasses import fields
+    from cricreel.highlights.events import Event
+    rows = load_highlights(project_id)
+    todo = [row for row in rows if row.get("id") in ids and row.get("ball") is not None and not row.get("checked")]
+    if not todo or not files.fetch(source_path(project_id)):
+        return 0
+    names = {field.name for field in fields(Event)}
+    events = [Event(**{name: value for name, value in row.items() if name in names}) for row in todo]
+    counts = _look_over(source_path(project_id), events)
+    if not counts:
+        return 0
+    for row, event in zip(todo, events):
+        row.update(asdict(event))
+    _write(_events_file(project_id), rows)
+    _resync_clips(project_id, rows)
+    return counts["seen"] + counts["unseen"]
 
 
 # ---------- where across the picture a clip is cut ----------
@@ -651,6 +702,11 @@ def update_clip(project_id, clip_id, changes):
         if found["end"] <= found["start"]:
             raise ValueError("The clip has to end after it starts.")
         if "caption" in changes and changes["caption"] is not None:
+            if str(changes["caption"]).strip() != found.get("caption"):
+                if found.get("caption_auto") == "tag":
+                    # A badge holds one short word. Their own words go where captions usually do.
+                    found["caption_style"], found["caption_position"] = "bar", "bottom"
+                found["caption_auto"] = ""  # reworded by hand: a plan leaves it alone from here on
             found["caption"] = str(changes["caption"]).strip()
         if "person" in changes and changes["person"] is not None:
             found["person"] = str(changes["person"]).strip()
@@ -711,8 +767,17 @@ def _export_clip(project_id, clip_id):
     has_song = bool(clip.get("song")) and files.fetch(song)
     dest.parent.mkdir(parents=True, exist_ok=True)
     crop_x = _crop_x(project_id, clip)
+    # A plan's whole picture is kept as match seconds, so a clip re-timed by hand keeps it in place.
+    wide_at = clip.get("wide_from")
+    wide_at = wide_at - clip["start"] if wide_at is not None and clip["start"] <= wide_at < clip["end"] and _strip_share(project_id) < 1 else None
+    # A plan's 4, 6 or OUT comes on just after the ball, when the ball is in the clip. Other words are on throughout.
+    caption_at = None
+    if clip.get("caption_auto") == "tag" and clip.get("shot") is not None:
+        from cricreel.highlights.plan import TAG_AFTER
+        if clip["start"] < clip["shot"] + TAG_AFTER < clip["end"]:
+            caption_at = clip["shot"] + TAG_AFTER - clip["start"]
     media.export_vertical(
-        source_path(project_id), dest, clip["start"], clip["end"], x=crop_x,
+        source_path(project_id), dest, clip["start"], clip["end"], x=crop_x, wide_at=wide_at, caption_at=caption_at,
         caption=clip.get("caption") or "",
         caption_position=clip.get("caption_position") or "bottom",
         caption_style=clip.get("caption_style") or "classic",
@@ -912,25 +977,70 @@ def _score_reel(project_id):
 # project.json keeps how far it has got, as "auto": {plan, status, step, error, at}.
 
 AUTO_HOURS = 2.1   # the worker's own limit is two hours
-ROLES = ("batting", "bowling", "both")
 
 
 def _plan_rows(project_id, plan):
-    from cricreel.highlights.pick import pick
-    return pick(load_highlights(project_id), plan.get("seconds") or 0, plan.get("player") or "", plan.get("role") or "both")
+    """The moments a plan picks, in the order it plays them."""
+    from cricreel.highlights.pick import arrange, pick
+    rows = pick(load_highlights(project_id), plan.get("seconds") or 0, plan.get("player") or "", plan.get("role") or "both",
+                plan.get("kinds") or (), plan.get("dismissals") or (), plan.get("drop") or ())
+    return arrange(rows, plan.get("order") or "match")
+
+
+def _whole_plan(plan):
+    """A plan with every field in it, checked. The song has to be in the library."""
+    from cricreel.highlights import plan as plans
+    wanted = plans.clean(plan)
+    if not wanted["player"]:
+        raise ValueError("Choose a player.")
+    if wanted["song"]:
+        load_song(wanted["song"])
+    return wanted
+
+
+def _plan_said(project_id, plan):
+    """A plan read back in plain words, with what it comes to on this match."""
+    from cricreel.highlights import plan as plans
+    song = ""
+    if plan.get("song"):
+        try:
+            song = load_song(plan["song"]).get("name") or ""
+        except KeyError:
+            pass
+    return plans.said(plan, _plan_rows(project_id, plan) if plan.get("player") else [], song)
+
+
+def _reel_plan(project_id, words, plan=None):
+    """Ask the editor what plan someone's words come to. The answer is a plan, never a cut: see cricreel/editor.py.
+
+    It runs where the slow work does, because that is where the model's key and library are. A failure comes
+    back as words in "error", so it reads the same from this machine and from the worker.
+    """
+    from cricreel import editor
+    from cricreel.highlights import plan as plans
+    try:
+        was = plans.clean(plan)
+        made, cannot = editor.edit(words, was, load_highlights(project_id), list_songs())
+        return {"plan": made, "said": _plan_said(project_id, made), "cannot": cannot, "error": ""}
+    except ValueError as exc:
+        return {"plan": None, "said": "", "cannot": [], "error": str(exc) or "The editor could not be asked."}
+
+
+def reel_plan(project_id, words, plan=None):
+    """The plan for a reel, from how someone says they want it cut. Nothing is built until they make the reel."""
+    data = load(project_id)
+    if data["status"] != "ready" or data["highlights_status"] != "ready":
+        raise ValueError("Find the moments first. The editor cuts a reel from them.")
+    answer = jobs.call("reel_plan", project_id, words, plan)
+    if answer.get("error"):
+        raise ValueError(answer["error"])
+    return {"plan": answer["plan"], "said": answer["said"], "cannot": answer["cannot"]}
 
 
 def auto_reel(project_id, plan=None):
     """Make one player's reel in one go, from the moments already found."""
-    plan = plan or {}
-    player, role, song = str(plan.get("player") or "").strip(), str(plan.get("role") or "both"), str(plan.get("song") or "")
-    if not player:
-        raise ValueError("Choose a player.")
-    if role not in ROLES:
-        raise ValueError("A reel is of a player's batting, bowling or both.")
-    if song:
-        load_song(song)
-    wanted = {"player": player, "role": role, "seconds": min(600.0, max(0.0, float(plan.get("seconds") or 0))), "song": song}
+    wanted = _whole_plan(plan)
+    player, role = wanted["player"], wanted["role"]
     with LOCK:
         data = load(project_id)
         if (data.get("auto") or {}).get("status") == "running":
@@ -938,7 +1048,7 @@ def auto_reel(project_id, plan=None):
         if data["status"] != "ready" or data["highlights_status"] != "ready":
             raise ValueError("Find the moments first. A player is chosen from them.")
         if not _plan_rows(project_id, wanted):
-            what = {"batting": "sixes or fours", "bowling": "wickets", "both": "moments"}[role]
+            what = {"batting": "sixes or fours", "bowling": "wickets", "fielding": "catches", "both": "moments"}[role]
             raise ValueError(f"No {what} were found for {player}.")
         data["auto"] = {"plan": wanted, "status": "running", "step": "cutting", "error": "", "at": _now()}
         _save_project(data)
@@ -957,21 +1067,64 @@ def _auto_note(project_id, **changes):
 def _auto_reel(project_id):
     try:
         plan = _auto_note(project_id, status="running", step="cutting", error="", at=_now()).get("plan") or {}
+        from cricreel.highlights import plan as plans
+        plan = plans.clean(plan)
         rows = _plan_rows(project_id, plan)
         if not rows:
             raise ValueError(f"No moments were found for {plan.get('player') or 'that player'}.")
-        save_merge_order(project_id, [accept_event(project_id, row["id"])["id"] for row in rows])
+        if any(row.get("ball") is not None and not row.get("checked") for row in rows):
+            _auto_note(project_id, step="checking")
+            try:
+                if _check_moments(project_id, {row["id"] for row in rows}):
+                    rows = _plan_rows(project_id, plan) or rows  # a ball that could not be found has dropped out
+            except Exception:
+                pass  # the reel is made of the clips as they are
+            _auto_note(project_id, step="cutting")
+        clip_ids = []
+        for row in rows:
+            clip = accept_event(project_id, row["id"])
+            _dress(project_id, clip["id"], plans.look(plan, row))
+            clip_ids.append(clip["id"])
+        save_merge_order(project_id, clip_ids)
         _export_merge(project_id)
-        if plan.get("song"):
+        if plan["song"] and plan["sound"] != "match":
             _auto_note(project_id, step="music")
-            _lay_song(project_id, plan["song"])
+            _lay_song(project_id, plan["song"], match_volume=0.0 if plan["sound"] == "music" else 1.0)
+        elif load(project_id)["music"]:
+            clear_music(project_id)  # the song of the reel before this one
         _auto_note(project_id, status="done", step="")
     except Exception as exc:
         _auto_note(project_id, status="failed", error=str(exc) or "Could not make the reel.")
     return True
 
 
-def _lay_song(project_id, song_id):
+def _dress(project_id, clip_id, look):
+    """Cut a moment's clip the way the plan asks. look is cricreel.highlights.plan.look for it.
+
+    A clip someone re-timed by hand keeps its times, and a caption someone typed stays theirs.
+    """
+    with LOCK:
+        clips = _read(_clips_file(project_id), [])
+        for clip in clips:
+            if clip["id"] != clip_id:
+                continue
+            was = dict(clip)
+            if clip.get("auto"):
+                clip["start"], clip["end"] = look["start"], look["end"]
+            clip["wide_from"], clip["effect"] = look["wide_from"], look["effect"]
+            if not clip.get("caption") or clip.get("caption_auto"):  # none, or one a plan wrote: this plan's to set
+                if look["words"]:
+                    clip["caption"], clip["caption_auto"] = look["caption"], look["words"]
+                    clip["caption_style"], clip["caption_position"] = ("tag", "top") if look["words"] == "tag" else ("bar", "bottom")
+                elif clip.get("caption_auto"):
+                    clip["caption"], clip["caption_auto"] = "", ""
+                    clip["caption_style"], clip["caption_position"] = "bar", "bottom"
+            if clip != was:
+                clip["exported"] = False
+        _write(_clips_file(project_id), clips)
+
+
+def _lay_song(project_id, song_id, match_volume=1.0):
     """A song under the reel with its strongest hook on the first shot, as the music panel puts it when a song is picked."""
     song = load_song(song_id)
     data = load(project_id)
@@ -982,7 +1135,7 @@ def _lay_song(project_id, song_id):
         offset, pin = round(hooks[0]["t"] - shots[0]["shot"], 2), shots[0]["id"]
     if offset <= -data["reel_seconds"] or offset >= song["duration"]:
         offset, pin = 0.0, ""
-    _note_music(project_id, {"song": song_id, "offset": offset, "pin": pin})
+    _note_music(project_id, {"song": song_id, "offset": offset, "pin": pin, "match_volume": match_volume})
     _score_reel(project_id)
 
 
@@ -1172,5 +1325,6 @@ TASKS = {
     "export_merge": _export_merge,
     "score_reel": _score_reel,
     "auto_reel": _auto_reel,
+    "reel_plan": _reel_plan,
     "song": _listen,
 }

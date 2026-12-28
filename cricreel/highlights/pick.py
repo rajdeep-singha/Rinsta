@@ -10,12 +10,14 @@ def _same(a, b):
 
 
 def of_player(rows, player, role="both"):
-    """A player's moments: batting is the sixes and fours they hit, bowling the wickets they took."""
-    bat, bowl = role in ("batting", "both"), role in ("bowling", "both")
+    """A player's moments: batting is the sixes and fours they hit, bowling the wickets they took,
+    fielding the catches, stumpings and run outs that were theirs. both is all three."""
+    bat, bowl, field = role in ("batting", "both"), role in ("bowling", "both"), role in ("fielding", "both")
     return [
         row for row in rows
         if (bat and row.get("kind") in ("six", "four") and _same(row.get("player"), player))
         or (bowl and row.get("kind") == "wicket" and _same(row.get("bowler"), player))
+        or (field and row.get("kind") == "wicket" and row.get("fielder") and _same(row.get("fielder"), player))
     ]
 
 
@@ -31,17 +33,27 @@ def _turns(rows):
     return [line[i] for i in range(max(map(len, lines), default=0)) for line in lines if i < len(line)]
 
 
-def pick(rows, seconds=0, player="", role="both"):
+def pick(rows, seconds=0, player="", role="both", kinds=(), dismissals=(), drop=()):
     """The moments for a reel, in match order: a player's when one is named, the best that fit in `seconds`. 0 takes every one.
 
-    A moment timed only to a window is half a minute of guessing, so it is left
-    out unless nothing else was found. One too long for what is left is passed
+    kinds keeps only those kinds of moment, dismissals only wickets that fell that way, and
+    drop leaves out the moments with those ids. Empty, each keeps everything.
+
+    A moment timed only to a window is half a minute of guessing, and one whose
+    ball was looked for in the picture and not found is a clip of nothing, so
+    both are left out unless nothing else was found. One too long for what is left is passed
     over, and a shorter one further down may still go in. If fewer than two
     fit, the best two are the reel all the same.
     """
     if player:
         rows = of_player(rows, player, role)
-    sure = [row for row in rows if row.get("confidence") != "window"]
+    if kinds:
+        rows = [row for row in rows if row.get("kind") in kinds]
+    if dismissals:
+        rows = [row for row in rows if row.get("kind") != "wicket" or row.get("how") in dismissals]
+    if drop:
+        rows = [row for row in rows if row.get("id") not in drop]
+    sure = [row for row in rows if row.get("confidence") != "window" and row.get("checked") != "unseen"]
     best = _turns(sure or list(rows))
     if seconds and seconds > 0:
         kept, total = [], 0.0
@@ -57,3 +69,11 @@ def pick(rows, seconds=0, player="", role="both"):
                 kept.append(row)
         best = kept
     return sorted(best, key=lambda row: row["t"])
+
+
+def arrange(rows, order="match"):
+    """The reel's moments in the order asked for: as they were played, the best first, or building to the best."""
+    if order not in ("best_first", "best_last"):
+        return sorted(rows, key=lambda row: row["t"])
+    best = sorted(rows, key=lambda row: (TIER.get(row.get("tier"), len(TIER)), -float(row.get("score") or 0), row["t"]))
+    return best if order == "best_first" else best[::-1]

@@ -1,0 +1,285 @@
+"""A reel's plan: what can be asked of it, in ticks or in words, and what each choice does to the clips."""
+import json
+import shutil
+
+import numpy as np
+import pytest
+
+from api import main, media, store
+from api.schemas import EditAsk, ReelPlan
+from cricreel import editor
+from cricreel.highlights import plan as plans
+from cricreel.highlights import sound
+from cricreel.highlights.pick import arrange, of_player, pick
+from tests.test_desk import _sample
+from tests.test_player_reel import _match, desk, ids, moment  # noqa: F401  (desk is a fixture)
+
+
+def wicket(event_id, start, how, bowler="Bala", fielder="", detail="", tier="A", score=50.0, ball=None, batter="Asha"):
+    row = moment(event_id, start, start + 12, "wicket", tier, score, player=batter, bowler=bowler, ball=ball or start + 5)
+    return {**row, "how": how, "fielder": fielder, "detail": detail}
+
+
+MATCH = [
+    wicket("deep", 100, "caught", fielder="Chand", detail="c Chand b Bala", tier="S", score=90),
+    wicket("keeper", 200, "caught", fielder="Dev", detail="c †Dev b Bala", score=60),
+    wicket("stumps", 300, "bowled", detail="b Bala", score=70),
+    wicket("ran", 400, "run_out", bowler="Esha", fielder="Chand", detail="run out (Chand)", score=40),
+    moment("six", 500, 508, "six", "A", 80, player="Chand", bowler="Bala", ball=504),
+    moment("four", 600, 608, "four", "B", 20, player="Chand", bowler="Bala", ball=604),
+]
+
+
+def test_fielding_is_the_catches_stumpings_and_run_outs_that_were_theirs():
+    assert ids(of_player(MATCH, "Chand", "fielding")) == ["deep", "ran"]
+    assert ids(of_player(MATCH, "chand", "both")) == ["deep", "ran", "six", "four"]
+    assert ids(of_player(MATCH, "Bala", "fielding")) == [] and ids(of_player(MATCH, "Bala", "bowling")) == ["deep", "keeper", "stumps"]
+
+
+def test_a_plan_keeps_kinds_and_ways_of_getting_out_leaves_moments_out_and_orders_the_rest():
+    assert ids(pick(MATCH, 0, "Bala", "bowling", dismissals=["caught"])) == ["deep", "keeper"]
+    assert ids(pick(MATCH, 0, "Bala", "bowling", drop=["keeper"])) == ["deep", "stumps"]
+    assert ids(pick(MATCH, 0, "Chand", "both", kinds=["six", "four"])) == ["six", "four"]
+    assert ids(pick(MATCH, 0, "Chand", "both", dismissals=["caught"])) == ["deep", "six", "four"]   # only wickets are sifted
+    rows = pick(MATCH, 0, "Bala", "bowling")
+    assert ids(arrange(rows)) == ["deep", "keeper", "stumps"]
+    assert ids(arrange(rows, "best_first")) == ["deep", "stumps", "keeper"]
+    assert ids(arrange(rows, "best_last")) == ["keeper", "stumps", "deep"]
+
+
+def test_a_plan_is_made_whole_and_a_wrong_value_is_refused():
+    plan = plans.clean({"player": " Bala ", "kinds": ["four", "wicket"], "drop": ["b", "a", "a"], "seconds": 9000})
+    assert plan == {
+        "player": "Bala", "song": "", "seconds": 600.0, "role": "both", "order": "match", "catches": "wide",
+        "captions": "tag", "pace": "normal", "sound": "both", "kinds": ["wicket", "four"],
+        "dismissals": [], "drop": ["a", "b"], "fade": False,
+    }
+    assert plans.clean(ReelPlan(player="Bala").model_dump()) == plans.clean({"player": "Bala"})   # the API's shape is the plan's
+    for wrong in ({"order": "backwards"}, {"dismissals": ["hit wicket"]}, {"seconds": "long"}):
+        with pytest.raises(ValueError):
+            plans.clean(wrong)
+
+
+def test_each_choice_changes_the_cut_and_nothing_else():
+    deep, keeper, six = MATCH[0], MATCH[1], MATCH[4]
+    plain = plans.clean({"player": "Bala", "catches": "pitch", "captions": "none"})
+    assert plans.look(plain, deep) == {"start": 100, "end": 112, "wide_from": None, "caption": "", "words": "", "effect": "none"}
+    # a catch in the outfield cuts to the whole picture once the ball is in the air; the keeper's stays on the pitch
+    wide = plans.clean({"player": "Bala"})
+    assert plans.look(wide, deep)["wide_from"] == 105 + plans.WIDE_AFTER
+    assert plans.look(wide, keeper)["wide_from"] is None and plans.look(wide, MATCH[2])["wide_from"] is None
+    assert plans.outfield(deep) and not plans.outfield(keeper) and not plans.outfield(MATCH[3])
+    # left alone, a clip says what happened in one word and no more; asked, it carries the scorecard's line, or nothing
+    assert [plans.look(wide, row)["caption"] for row in (deep, six, MATCH[5])] == ["OUT", "6", "4"]
+    assert plans.look(wide, deep)["words"] == "tag"
+    card = plans.look(plans.clean({"captions": "card", "fade": True}), six)
+    assert card == {"start": 500, "end": 508, "wide_from": None, "caption": "SIX — six", "words": "card", "effect": "fade"}
+    assert plans.look(wide, {**six, "kind": "other"})["caption"] == ""                 # a moment with no word for it has none
+    # tight is less either side of the ball, never more than the clip had
+    tight = plans.look(plans.clean({"pace": "tight"}), deep)
+    assert (tight["start"], tight["end"]) == (102, 109.5)
+    # a moment whose ball is not in its clip is left as it was found
+    lost = {**deep, "ball": 300}
+    assert plans.look(plans.clean({"pace": "tight"}), lost)["start"] == 100 and plans.look(wide, lost)["wide_from"] is None
+
+
+def test_the_plan_is_read_back_in_plain_words():
+    plan = plans.clean({"player": "Bala", "role": "bowling", "order": "best_first"})
+    rows = arrange(pick(MATCH, 0, "Bala", "bowling"), "best_first")
+    said = plans.said(plan, rows)
+    assert said.startswith("Bala's bowling: 3 wickets, the best first.")
+    assert "1 catch cuts to the whole picture after the ball, to show the fielder." in said
+    assert "4, 6 or OUT comes up on each clip." in said and "No music." in said and said.endswith("About 36s.")
+    assert "The scorecard line is written on each clip." in plans.said({**plan, "captions": "card"}, rows)
+    assert "Nothing is written on the clips." in plans.said({**plan, "captions": "none"}, rows)
+    quiet = plans.said(plans.clean({"player": "Chand", "role": "batting", "sound": "music", "seconds": 10}), MATCH[4:], "Deep Urban")
+    assert "Chand's batting: 1 six, 1 four, in match order." in quiet and "Deep Urban under it, with the match sound off." in quiet
+    assert quiet.endswith("About 16s, kept to 10s.")
+    assert "No song is chosen, so the match sound stays." in plans.said(plans.clean({"player": "Chand", "sound": "music"}), MATCH[4:])
+
+
+# ---------- the editor: the plan from a sentence ----------
+
+SONGS = [{"id": "deep-urban", "name": "Deep Urban"}]
+
+
+def answer(plan=None, cannot=()):
+    return lambda prompt: json.dumps({"plan": plan or {}, "cannot": list(cannot)})
+
+
+def test_the_model_is_shown_the_choices_the_plan_the_moments_and_the_words():
+    prompt = editor.brief("only the catches, slow", {"player": "Bala", "role": "bowling"}, MATCH, SONGS)
+    assert "<words>\nonly the catches, slow\n</words>" in prompt
+    assert "deep | wicket | 1.1 | Asha | Bala | caught | Chand | S" in prompt and "deep-urban | Deep Urban" in prompt
+    assert '"role": "bowling"' in prompt and "best_first" in prompt and "caught_and_bowled" in prompt
+    assert '"captions": tag (4, 6 or OUT' in prompt and '"replay"' not in prompt
+    assert len(editor.brief("x" * 5000, {}, MATCH)) < len(prompt) + editor.WORDS + 200       # a long request is cut short
+
+
+def test_the_editors_answer_changes_only_what_it_names_and_only_to_what_a_plan_allows():
+    was = {"player": "Bala", "role": "both", "captions": "card"}
+    plan, cannot = editor.edit("his catches only, tight, best first, no song", was, MATCH, SONGS, model=answer(
+        {"role": "bowling", "dismissals": ["caught"], "pace": "tight", "order": "best_first", "sound": "match", "drop": ["keeper"]}))
+    assert cannot == []
+    assert plan == plans.clean({**was, "role": "bowling", "dismissals": ["caught"], "pace": "tight", "order": "best_first",
+                                "sound": "match", "drop": ["keeper"]})
+    assert plan["captions"] == "card"                                                         # what it did not name stays
+
+    # whatever is not a choice is passed over: a made-up value, a moment the match does not have, a song not in the library
+    plan, cannot = editor.edit("zoom in on the stumps and write BOOM", was, MATCH, SONGS, model=answer(
+        {"replay": "wickets", "order": "sideways", "drop": ["keeper", "no-such-moment"], "song": "their-own.mp3", "seconds": "long",
+         "fade": "yes", "kinds": ["wicket", "wide"], "start": 3.0, "caption": "BOOM", "player": "Somebody Else"},
+        ["A reel cannot zoom in.", "Text of your own is not something the editor writes.", 7, "", "x" * 400, "five", "six"]))
+    assert plan == plans.clean({**was, "drop": ["keeper"], "kinds": ["wicket"]}) and "replay" not in plan
+    assert cannot[:2] == ["A reel cannot zoom in.", "Text of your own is not something the editor writes."]
+    assert len(cannot) == editor.NOTES and all(len(note) <= editor.NOTE for note in cannot)
+
+    # a player is one the scorecard named, however it was typed; a song is one from the library
+    plan, _ = editor.edit("make it chand's", was, MATCH, SONGS, model=answer({"player": " CHAND ", "song": "deep-urban", "seconds": 45}))
+    assert (plan["player"], plan["song"], plan["seconds"]) == ("Chand", "deep-urban", 45.0)
+
+
+def test_an_answer_wrapped_in_a_fence_is_read_and_one_that_is_not_json_is_refused():
+    fenced = lambda prompt: 'Here you go:\n```json\n{"plan": {"pace": "tight"}, "cannot": []}\n```'
+    assert editor.edit("quick", {"player": "Bala"}, MATCH, model=fenced)[0]["pace"] == "tight"
+    for text in ("I would cut it tight.", "{not json}", "[1, 2]", ""):
+        with pytest.raises(editor.NoEditor):
+            editor.edit("quick", {"player": "Bala"}, MATCH, model=lambda prompt: text)
+    with pytest.raises(ValueError, match="Say how"):
+        editor.edit("  ", {"player": "Bala"}, MATCH, model=answer())
+
+
+def test_with_no_key_there_is_no_editor_and_it_says_so(monkeypatch):
+    monkeypatch.setattr(editor.config, "CURSOR_API_KEY", "")
+    monkeypatch.setattr(editor.config, "ANTHROPIC_API_KEY", "")
+    with pytest.raises(editor.NoEditor, match="not set up"):
+        editor.ask("anything")
+
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+
+# A four second match: Bala bowls Asha, then has Dev caught in the deep by Chand.
+FOUND = [
+    {**moment("asha-out", 0.1, 1.0, "wicket", "A", 60, player="Asha", bowler="Bala", ball=0.5), "how": "bowled", "detail": "b Bala"},
+    {**moment("dev-out", 1.0, 3.9, "wicket", "S", 90, player="Dev", bowler="Bala", ball=1.1), "how": "caught", "fielder": "Chand",
+     "detail": "c Chand b Bala"},
+]
+
+
+@needs_ffmpeg
+def test_words_become_a_plan_and_the_plan_is_what_gets_built(desk, monkeypatch):
+    pid = _match(desk, FOUND)
+    asked = []
+
+    def model(prompt):
+        asked.append(prompt)
+        return json.dumps({"plan": {"role": "bowling", "captions": "card", "order": "best_first"},
+                           "cannot": ["A reel cannot follow the ball."]})
+    monkeypatch.setattr(editor, "ask", model)
+
+    body = EditAsk(words="his wickets, best first, with the scorecard line. follow the ball", plan=ReelPlan(player="Bala"))
+    made = main.plan_reel(pid, body)
+    assert "dev-out | wicket" in asked[0] and "follow the ball" in asked[0]
+    assert made["cannot"] == ["A reel cannot follow the ball."]
+    assert made["plan"]["captions"] == "card" and made["plan"]["player"] == "Bala"
+    assert made["said"].startswith("Bala's bowling: 2 wickets, the best first.") and "The scorecard line" in made["said"]
+    assert store.load(pid).get("auto") is None and not store.load(pid)["clips"]             # asking builds nothing
+
+    # the page sends the plan back as it came, and the reel is cut from it
+    reel = main.make_reel(pid, ReelPlan(**made["plan"]))
+    assert reel["auto"]["status"] == "done" and reel["auto"]["plan"]["captions"] == "card"
+    clips = {clip["label"]: clip for clip in reel["clips"]}
+    caught, bowled = clips["WICKET — dev-out"], clips["WICKET — asha-out"]
+    assert [row["id"] for row in reel["reel"]] == [caught["id"], bowled["id"]]              # the best first
+    assert caught["caption"] == "WICKET — dev-out" and bowled["caption"] == "WICKET — asha-out"
+    assert caught["caption_style"] == "bar" and caught["caption_position"] == "bottom"
+    raw = {clip["id"]: clip for clip in store._read(store._clips_file(pid), [])}
+    assert raw[caught["id"]]["wide_from"] == 2.3 and raw[bowled["id"]]["wide_from"] is None   # only the catch in the deep
+    assert abs(reel["reel_seconds"] - 3.8) < 0.2
+
+    # made again with nothing said, each clip has its one word in a badge at the top, and the catch stays on the pitch if asked
+    plain = main.make_reel(pid, ReelPlan(player="Bala", role="bowling", catches="pitch"))
+    assert [(clip["caption"], clip["caption_style"], clip["caption_position"]) for clip in plain["clips"]] == [("OUT", "tag", "top")] * 2
+    raw = {clip["id"]: clip for clip in store._read(store._clips_file(pid), [])}
+    assert all(raw[clip["id"]]["wide_from"] is None and raw[clip["id"]]["caption_auto"] == "tag" for clip in plain["clips"])
+
+    # a caption someone types is theirs: it goes where captions go, and no later plan touches it
+    store.update_clip(pid, bowled["id"], {"caption": "Castled!"})
+    bare = main.make_reel(pid, ReelPlan(player="Bala", role="bowling", captions="none"))
+    clips = {clip["label"]: clip for clip in bare["clips"]}
+    assert clips["WICKET — dev-out"]["caption"] == "" and clips["WICKET — dev-out"]["caption_style"] == "bar"
+    typed = clips["WICKET — asha-out"]
+    assert (typed["caption"], typed["caption_style"], typed["caption_position"]) == ("Castled!", "bar", "bottom")
+    again = main.make_reel(pid, ReelPlan(player="Bala", role="bowling"))
+    assert {clip["label"]: clip["caption"] for clip in again["clips"]} == {"WICKET — dev-out": "OUT", "WICKET — asha-out": "Castled!"}
+
+
+@needs_ffmpeg
+def test_the_editor_failing_is_said_in_words_and_nothing_is_built(desk, monkeypatch):
+    pid = _match(desk, FOUND)
+    monkeypatch.setattr(editor.config, "CURSOR_API_KEY", "")
+    monkeypatch.setattr(editor.config, "ANTHROPIC_API_KEY", "")
+    with pytest.raises(main.HTTPException) as refused:
+        main.plan_reel(pid, EditAsk(words="his wickets", plan=ReelPlan(player="Bala")))
+    assert refused.value.status_code == 400 and "not set up" in refused.value.detail
+    data = store.load(pid)
+    data["highlights_status"] = "idle"
+    store._save_project(data)
+    with pytest.raises(ValueError, match="Find the moments first"):
+        store.reel_plan(pid, "his wickets", {"player": "Bala"})
+
+
+def _frame(video, at):
+    raw = media.run(["ffmpeg", "-v", "error", "-ss", str(at), "-i", str(video), "-frames:v", "1", "-vf", "scale=270:480",
+                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    return np.frombuffer(raw, dtype=np.uint8).reshape(480, 270, 3).astype(float)
+
+
+@needs_ffmpeg
+def test_a_clip_can_cut_to_the_whole_picture_after_the_ball(tmp_path):
+    src = _sample(tmp_path / "source.mp4")
+    dest = tmp_path / "clip.mp4"
+    media.export_vertical(src, dest, 0.5, 3.5, wide_at=1.5, effect="fade")
+    cut = media.probe(dest)
+    assert (cut["width"], cut["height"]) == (1080, 1920) and abs(cut["duration"] - 3.0) < 0.2
+
+    def sharpest(at, row):
+        """The hardest edge along one row of a frame: a blurred picture has none."""
+        return float(np.abs(np.diff(_frame(dest, at).mean(axis=2)[row])).max())
+
+    top, middle = 40, 240
+    assert sharpest(0.6, top) > 100                                  # the tall cut fills the frame
+    # then the whole picture across the middle, with a blurred copy of itself above and below
+    assert sharpest(2.5, middle) > 100 and sharpest(2.5, top) < 40
+
+
+@needs_ffmpeg
+def test_out_comes_up_in_a_red_badge_at_the_ball_and_a_boundary_in_a_gold_one(tmp_path):
+    src = _sample(tmp_path / "source.mp4")
+
+    def badge(frame, left):
+        """The colour of the badge near the top of the frame, between its left edge and its first letter."""
+        return frame[50:60, left:left + 8].mean(axis=(0, 1))
+
+    out = tmp_path / "out.mp4"
+    media.export_vertical(src, out, 0.5, 3.5, caption="OUT", caption_style="tag", caption_position="top", caption_at=1.5)
+    before, after = badge(_frame(out, 0.5), 78), badge(_frame(out, 2.5), 78)
+    assert after[0] > 170 and after[1] < 90 and after[2] < 100       # red, once the ball has been played
+    assert np.abs(before - after).max() > 60                         # and not there before it
+    six = tmp_path / "six.mp4"
+    media.export_vertical(src, six, 0.5, 3.5, caption="6", caption_style="tag", caption_position="top")
+    gold = badge(_frame(six, 0.5), 106)
+    assert gold[0] > 200 and gold[1] > 160 and gold[2] < 120         # gold, on from the start when no time is given
+
+
+def test_the_shout_is_where_the_sound_steps_up_and_stays_up():
+    rate, rng = sound.RATE, np.random.default_rng(3)
+    samples = rng.normal(0, 0.01, rate * 40)
+    samples[rate * 20:rate * 26] *= 4          # the fielders go up at 20s and keep it up
+    samples[rate * 31:rate * 36] *= 3.5        # and again, celebrating
+    samples[rate * 8:rate * 8 + 400] *= 30     # a knock on its own is not a shout
+    rise = sound.rises(samples)
+    at = sound.first_shout(rise.copy())
+    assert abs(at * sound.SHOUT_HOP - 20.0) <= 0.5 and rise[at] > 10
+    assert sound.first_shout(sound.rises(rng.normal(0, 0.01, rate * 40))) is None      # a steady crowd: nobody shouted
+    assert sound.first_shout([]) is None

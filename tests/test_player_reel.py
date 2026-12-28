@@ -119,7 +119,10 @@ def test_a_reel_is_refused_when_there_is_nothing_to_make_it_from(desk, monkeypat
     pid = _match(desk)
     for plan, why in (
         ({}, "Choose a player"),
-        ({"player": "Asha", "role": "fielding"}, "batting, bowling or both"),
+        ({"player": "Asha", "role": "sideways"}, "role is one of"),
+        ({"player": "Asha", "captions": "loud"}, "captions is one of"),
+        ({"player": "Asha", "kinds": ["wide"]}, "kinds holds any of"),
+        ({"player": "Asha", "role": "fielding"}, "No catches were found for Asha"),
         ({"player": "Bala", "role": "batting"}, "No sixes or fours were found for Bala"),
         ({"player": "Dev", "role": "bowling"}, "No wickets were found for Dev"),
         ({"player": "Nobody"}, "No moments were found for Nobody"),

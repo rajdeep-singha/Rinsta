@@ -1,33 +1,49 @@
-"""Hear the bat meet the ball.
+"""Hear the bat meet the ball, and the fielders shout when a wicket falls.
 
-The pitch movement puts a ball within a second or two; the crack of the bat is
-the ball itself. A clip is only a few seconds long, so that second matters.
-For each moment this listens round the time the movement gave and, when one
-sharp sound stands out, moves the moment onto it. A moment with no such sound
-keeps the time it had.
+The pitch movement puts a ball within a second or two when it finds it, and
+on a slow scorer's ball it finds the wrong one. The crack of the bat is the
+ball itself. One ball is bowled between two changes of the bar, so a boundary
+is listened for across that whole wait, however long the scorer took, and the
+sharpest sound in it is the bat. A moment with no sound at all keeps the time
+the movement gave it.
+
+A wicket is different. The scorer can take a minute or two to enter it, the
+celebrating moves the pitch more than the ball did, and one click in a minute
+of sound is as likely a bat being tapped as the ball. What marks a wicket is
+the fielders: they shout, all at once, and keep shouting. So a wicket is put
+just before the first such shout between the bar's last update and its card.
 """
 import subprocess
 
 import numpy as np
 
-from cricreel.highlights.events import cut, entered
+from cricreel.highlights.events import cut
 from cricreel.run import tool_env
 
 RATE = 16000
 HOP = 0.02      # the sound is weighed in steps this long
 BEFORE = 0.3    # a step is compared with the stretch this long before it
-SHARP = 15.0    # dB a step has to jump over that stretch to be the bat
-NEAR = 2.0      # how far each side of the movement's time to listen
-FAR = 3.5       # and how far when no movement was found and the time is a guess
-CARD_GAP = 1.0  # the bat is not heard this close to the card coming up
-# The 4 or 6 card comes up when the scorer enters the ball, and a boundary is
-# entered between these many seconds after it was hit. That stretch is listened
-# to first: it finds the ball even where the movement pointed at the wrong one.
-# This is for a card only worked out from the movement. One seen in the picture
-# is surer, and events.entered gives it a longer stretch, wickets too.
-ENTERED = (12.5, 5.0)
+SHARP = 5.0     # dB a step has to jump over that stretch to be heard at all
+CLEAR = 5.0     # a boundary is entered at least this long after it was hit: nothing nearer the bar's change is the bat
+WAIT = 120.0    # the longest wait between two changes of the bar that is listened to
+NO_AFTER = 30.0  # and how far back to listen when the bar's last change is not known
 USUAL = 12.5    # most boundaries are entered within this long of being hit
 LATE = 0.6      # dB a sound gives up for each second earlier than that, so the nearer of two alike wins
+LATE_MOST = 4.5  # and the most it gives up: a slow scorer's ball is still the loudest thing in the wait
+# A wicket nobody shouted at is listened for the same way, but only a sound as sharp as a bat is believed.
+WICKET_SHARP = 15.0
+WICKET_CLEAR = 6.0  # a wicket takes at least this long to enter
+# The shout at a wicket: the sound steps up and stays up.
+SHOUT_HOP = 0.25    # the loudness is weighed in steps this long
+SHOUT_FOR = 2.5     # the shout holds for this long
+SHOUT_OVER = 5.0    # and is weighed against the stretch this long before it
+SHOUT = 2.5         # dB louder than that stretch, at least
+SHOUT_SHARE = 0.75  # the first rise this near the biggest is the wicket: later ones are the celebrating
+SHOUT_APART = 6.0   # two rises closer than this are one shout
+SHOUT_LAG = 1.0     # the fielders are heard about this long after the ball
+SHOUT_CLEAR = 3.0   # the wicket fell at least this long before its card or the bar's change
+SHOUT_BACK = 180.0  # and a wicket is entered within this long of falling
+EARLY = 2.0         # a ball can be bowled this long before the scorer has entered the one before
 
 
 def _samples(video, start, seconds):
@@ -58,22 +74,85 @@ def sharpest(samples, late=None):
     return float(when[at]), float(rise[at])
 
 
-def hit(video, low, high, card=None):
+def hit(video, low, high, entered=None, sharp=SHARP):
     """The second between low and high when the bat was heard, or None.
 
-    card is when the ball's card came up, if that was seen. A boundary is
-    seldom entered long after it was hit, so of two sounds much alike the one
-    nearer the card is the bat.
+    entered is when the ball went onto the bar or its card came up. A boundary
+    is seldom entered long after it was hit, so of two sounds much alike the
+    one nearer that is the bat.
     """
     low = max(0.0, low)
     if high - low < HOP:
         return None
     start = max(0.0, low - BEFORE)
-    late = (lambda when: LATE * np.maximum(0.0, card - USUAL - (start + when))) if card is not None else None
+    late = None
+    if entered is not None:
+        late = lambda when: np.minimum(LATE_MOST, LATE * np.maximum(0.0, entered - USUAL - (start + when)))
     found = sharpest(_samples(video, start, high - start), late)
-    if not found or found[1] < SHARP:
+    if not found or found[1] < sharp:
         return None
     return round(start + found[0], 2)
+
+
+def struck(video, event):
+    """The second the bat was heard in the wait between the bar's last change and this one, or None."""
+    end = event.card if event.card is not None and event.card_seen else event.t
+    low = max(end - WAIT, event.after - EARLY) if event.after else end - NO_AFTER
+    if event.kind == "wicket":
+        return hit(video, low, end - WICKET_CLEAR, sharp=WICKET_SHARP)
+    return hit(video, low, end - CLEAR, entered=end)
+
+
+def rises(samples):
+    """For each step of the sound, how many dB louder the next few seconds are than the few before."""
+    hop = int(RATE * SHOUT_HOP)
+    steps = len(samples) // hop
+    hold, over = int(round(SHOUT_FOR / SHOUT_HOP)), int(round(SHOUT_OVER / SHOUT_HOP))
+    out = np.full(steps, -np.inf)
+    if steps <= hold + over:
+        return out
+    level = 20 * np.log10(np.sqrt((samples[:steps * hop].reshape(steps, hop) ** 2).mean(axis=1)) + 1e-6)
+    sums = np.concatenate(([0.0], np.cumsum(level)))
+    at = np.arange(over, steps - hold)
+    out[at] = (sums[at + hold] - sums[at]) / hold - (sums[at] - sums[at - over]) / over
+    return out
+
+
+def first_shout(rise):
+    """The step the shout begins at, or None: the first rise that comes near the biggest."""
+    rise = np.array(rise, dtype=float)
+    if not len(rise) or rise.max() < SHOUT:
+        return None
+    least, apart = SHOUT_SHARE * rise.max(), int(round(SHOUT_APART / SHOUT_HOP))
+    found = []
+    while rise.max() >= least:
+        at = int(np.argmax(rise))
+        found.append(at)
+        rise[max(0, at - apart):at + apart] = -np.inf
+    return min(found)
+
+
+def shout(video, low, high):
+    """The second between low and high when the fielders began to shout, or None when nobody did."""
+    low = max(0.0, low)
+    if high - low < SHOUT_FOR:
+        return None
+    start = max(0.0, low - SHOUT_OVER)
+    rise = rises(_samples(video, start, high + SHOUT_FOR - start))
+    when = start + np.arange(len(rise)) * SHOUT_HOP
+    rise[(when < low) | (when > high)] = -np.inf
+    at = first_shout(rise)
+    return None if at is None else round(float(when[at]), 2)
+
+
+def fell(video, event):
+    """The second a wicket's ball was played, by the shout that followed it, or None."""
+    end = event.card if event.card is not None else event.t
+    low = end - SHOUT_BACK
+    if event.after:
+        low = max(low, event.after - EARLY)  # this ball came after the bar's last update
+    at = shout(video, low, end - SHOUT_CLEAR)
+    return None if at is None else max(0.0, round(at - SHOUT_LAG, 2))
 
 
 def settle(video, events):
@@ -82,25 +161,12 @@ def settle(video, events):
     for event in events:
         if event.ball is None:
             continue
-        heard = None
-        if event.card is not None and event.card_seen:
-            # A wicket takes as long to enter as the scorer needs, so no wait is the usual one.
-            heard = hit(video, *entered(event.kind, event.card, event.after),
-                        card=None if event.kind == "wicket" else event.card)
-        elif event.card is not None and event.kind != "wicket":
-            low = event.card - ENTERED[0]
-            if event.after and event.card - event.after > 4:
-                low = max(low, event.after)  # this ball came after the bar's last update
-            heard = hit(video, low, event.card - ENTERED[1])
+        heard = fell(video, event) if event.kind == "wicket" else None
         if heard is None:
-            reach = NEAR if event.motion else FAR
-            high = event.ball + reach
-            if event.card is not None:
-                high = min(high, event.card - CARD_GAP)
-            heard = hit(video, event.ball - reach, high)
+            heard = struck(video, event)
         if heard is None:
             continue
         event.ball, event.heard = heard, True
-        event.start, event.end = cut(event.kind, heard, event.card, heard=True)
+        event.start, event.end = cut(event.kind, heard, event.card, heard=True, how=event.how)
         moved += 1
     return moved

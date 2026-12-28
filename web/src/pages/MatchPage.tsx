@@ -144,7 +144,11 @@ export default function MatchPage() {
           <h2>Making {auto.plan.player}'s {auto.plan.role === "both" ? "" : `${auto.plan.role} `}reel</h2>
           <p className="soft" style={{ margin: "12px 0 0" }}>
             <Spinner />
-            {auto.step === "music" ? "Laying the song under the reel." : "Cutting their moments and joining them."}
+            {auto.step === "music"
+              ? "Laying the song under the reel."
+              : auto.step === "checking"
+                ? "Checking the ball is in each clip."
+                : "Cutting their moments and joining them."}
           </p>
           <p className="soft" style={{ margin: "12px 0 0" }}>It carries on if you close this page. The reel opens here when it is ready.</p>
         </Panel>

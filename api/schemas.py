@@ -3,21 +3,43 @@ from pydantic import BaseModel, Field
 
 
 class ReelPlan(BaseModel):
-    """A player's reel, made in one go from the moments found.
+    """A player's reel, made in one go from the moments found. cricreel/highlights/plan.py says what each choice does.
 
-    role: batting is the sixes and fours they hit, bowling the wickets they took.
+    role: batting is the sixes and fours they hit, bowling the wickets they took, fielding the catches that were theirs.
     seconds is how long the reel may be, 0 for every moment; song is one from the library, or none.
     """
     player: str = ""
     role: str = "both"
     seconds: float = Field(default=0, ge=0, le=600)
     song: str = ""
+    kinds: list[str] = []        # wicket, six, four. Empty is every kind.
+    dismissals: list[str] = []   # caught, bowled, lbw, stumped, run_out, caught_and_bowled. Empty is every wicket.
+    drop: list[str] = []         # ids of moments left out
+    order: str = "match"         # match, best_first, best_last
+    catches: str = "wide"        # wide: an outfield catch cuts to the whole picture. pitch: it stays on the pitch.
+    captions: str = "tag"        # tag: 4, 6 or OUT on each clip. card: the scorecard line. none: nothing.
+    fade: bool = False
+    pace: str = "normal"         # normal, tight
+    sound: str = "both"          # both, music, match
+
+
+class EditAsk(BaseModel):
+    """How someone wants the reel cut, in their words, and the plan as the page has it."""
+    words: str = Field(min_length=1, max_length=600)
+    plan: ReelPlan = ReelPlan()
+
+
+class EditAnswer(BaseModel):
+    """The plan the editor made of the words, the plan read back, and what was asked that a reel cannot do."""
+    plan: ReelPlan
+    said: str = ""
+    cannot: list[str] = []
 
 
 class AutoReel(BaseModel):
     """A player's reel being made in one go. status: running, done or failed."""
     status: str
-    step: str = ""      # cutting or music, while it runs
+    step: str = ""      # checking, cutting or music, while it runs
     error: str = ""
     plan: ReelPlan = ReelPlan()
 
@@ -103,6 +125,9 @@ class HighlightEvent(BaseModel):
     over: str = ""
     player: str = ""
     bowler: str = ""
+    how: str = ""       # a wicket: caught, bowled, lbw, stumped, run_out, caught_and_bowled
+    fielder: str = ""   # who caught it, stumped it or ran them out
+    checked: str = ""   # seen: the ball was found in the picture. unseen: looked for and not found. "": not looked at
     caption: str = ""
     innings: int = 0
     confidence: str = "exact"

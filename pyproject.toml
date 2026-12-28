@@ -25,6 +25,10 @@ cloud = [
     "modal>=1.7.1",
     "yt-dlp>=2026.12.12",
 ]
+editor = [
+    "anthropic>=2.25.0",
+    "cursor-sdk>=1.7.0",
+]
 
 [dependency-groups]
 dev = ["pytest"]

@@ -129,11 +129,18 @@ def test_the_card_wiping_in_is_not_taken_for_the_ball():
 def test_a_ball_that_was_heard_is_cut_evenly_and_one_that_was_not_leans_early():
     assert cut("four", 100.0, heard=True) == (96.0, 104.0)
     assert cut("four", 100.0) == (100.0 - LEAD - UNHEARD, 100.0 + FOLLOW - UNHEARD)
-    assert cut("wicket", 100.0) == (96.0, 106.0)
+    assert cut("wicket", 100.0) == (95.0, 106.0)
+    # a stumping or run out is given late, so its clip starts earlier; a catch is held, so its clip runs on
+    assert cut("wicket", 100.0, how="stumped") == (92.0, 106.0) and cut("wicket", 100.0, how="run_out") == (92.0, 106.0)
+    assert cut("wicket", 100.0, how="caught") == (95.0, 108.0) and cut("wicket", 100.0, how="bowled") == (95.0, 106.0)
     # neither seen nor heard, the time is a guess and the clip is wider
     assert cut("four", 100.0, seen=False) == (95.0, 105.0)
     # close to the card, the clip still runs a second past the ball
     assert cut("six", 100.0, card=101.0, heard=True) == (96.0, 101.0)
+    # a ball found in the picture itself needs no slack: every kind starts the same four seconds before it
+    assert cut("wicket", 100.0, how="stumped", sure=True) == (96.0, 106.0)
+    assert cut("wicket", 100.0, how="caught", sure=True) == (96.0, 108.0)
+    assert cut("four", 100.0, sure=True) == (96.0, 104.0) and cut("six", 100.0, seen=False, sure=True) == (96.0, 104.0)
 
 
 def test_ball_time_falls_back_when_no_peak_is_near():

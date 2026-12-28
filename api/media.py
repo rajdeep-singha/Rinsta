@@ -32,6 +32,11 @@ FONTS = {
         Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
         Path("/System/Library/Fonts/Supplemental/Georgia Bold.ttf"),
     ],
+    # One short word in a badge: 4, 6 or OUT.
+    "tag": [
+        Path("/System/Library/Fonts/Supplemental/Arial Black.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+    ],
 }
 # On a Linux server the Mac fonts are not there. Liberation Sans has Arial's
 # widths, so captions wrap the same way.
@@ -136,6 +141,8 @@ def write_caption_png(text, position, dest, style="classic", person=""):
     style = style if style in STYLES else "classic"
     image = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
+    if style == "tag":
+        return _write_tag_png(" ".join((text or "").split()), position, dest)
     sizes = {"classic": 54, "boxed": 50, "outline": 64, "highlight": 54, "bar": 48}
     font = _font(sizes[style], style)
     max_width = 860 if style in {"boxed", "bar"} else 920
@@ -199,6 +206,31 @@ def write_caption_png(text, position, dest, style="classic", person=""):
     return dest
 
 
+TAG_RED = (214, 40, 48, 240)      # OUT
+TAG_GOLD = (245, 200, 66, 245)    # a boundary
+
+
+def _write_tag_png(text, position, dest):
+    """A badge with one short word: OUT in white on red, anything else in black on gold."""
+    image = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    if text:
+        draw = ImageDraw.Draw(image)
+        out = text.upper() == "OUT"
+        font = _font(150, "tag")
+        left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+        pad_x, pad_y = 64, 34
+        width = min(980, max(right - left + pad_x * 2, 260))
+        height = bottom - top + pad_y * 2
+        x0, y0 = (1080 - width) / 2, _block_top(position, height)
+        draw.rounded_rectangle((x0 + 6, y0 + 8, x0 + width + 6, y0 + height + 8), radius=40, fill=(0, 0, 0, 110))
+        draw.rounded_rectangle((x0, y0, x0 + width, y0 + height), radius=40, fill=TAG_RED if out else TAG_GOLD)
+        draw.text(((1080 - (right - left)) / 2 - left, y0 + pad_y - top), text, font=font,
+                  fill=(255, 255, 255, 255) if out else (14, 14, 16, 255))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    image.save(dest)
+    return dest
+
+
 # A built reel ends on a card: "made with" and the logo on a dark ground. It has no sound.
 OUTRO_SECONDS = 2.5
 OUTRO_LOGO = config.ROOT / "assets" / "rinsta-logo.png"   # drawn for the word RINSTA; any other word is written out
@@ -231,56 +263,58 @@ def write_outro_png(text, dest):
 
 
 def export_vertical(src, dest, start, end, caption="", caption_position="bottom",
-                    caption_style="classic", person="", effect="none", song=None, x=0.5):
-    """x is where across the wide picture the tall cut is taken: 0 hard left, 0.5 the middle, 1 hard right."""
+                    caption_style="classic", person="", effect="none", song=None, x=0.5,
+                    wide_at=None, caption_at=None):
+    """x is where across the wide picture the tall cut is taken: 0 hard left, 0.5 the middle, 1 hard right.
+
+    wide_at: seconds into the clip from which the whole wide picture is shown, over a blur of itself,
+    so a fielder anywhere in the picture is in the reel. None keeps the tall cut throughout.
+    caption_at: seconds into the clip at which the words come on. None has them on throughout.
+    """
     src, dest = Path(src), Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if end <= start:
         raise MediaError("The clip has to end after it starts.")
     duration = end - start
     caption_png = dest.with_suffix(".caption.png")
-    filters = [f"crop=ih*9/16:ih:(iw-ow)*{min(1.0, max(0.0, x)):.3f}:0", "scale=1080:1920"]
-    if effect == "fade":
-        fade_out = max(0, duration - 0.4)
-        filters.append("fade=t=in:st=0:d=0.35")
-        filters.append(f"fade=t=out:st={fade_out:.3f}:d=0.35")
-    vf = ",".join(filters)
+    tall = f"crop=ih*9/16:ih:(iw-ow)*{min(1.0, max(0.0, x)):.3f}:0,scale=1080:1920,setsar=1"
+    wide = wide_at is not None and 0 <= wide_at < duration
 
     cmd = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(src)]
+    inputs, graph = 1, []
+    if wide:
+        graph += [
+            "[0:v]split=3[tallin][widein][blurin]",
+            f"[tallin]{tall}[tall]",
+            "[blurin]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2,"
+            "eq=brightness=-0.10,setsar=1[blur]",
+            "[widein]scale=1080:-2,setsar=1[whole]",
+            "[blur][whole]overlay=0:(H-h)/2[wide]",
+            f"[tall][wide]overlay=0:0:enable='gte(t,{wide_at:.3f})'[pic]",
+        ]
+    else:
+        graph.append(f"[0:v]{tall}[pic]")
+    last, heard = "[pic]", "0:a?"
+    if effect == "fade":
+        fade_out = max(0, duration - 0.4)
+        graph.append(f"{last}fade=t=in:st=0:d=0.35,fade=t=out:st={fade_out:.3f}:d=0.35[faded]")
+        last = "[faded]"
     if caption.strip():
         write_caption_png(
             caption.strip(), caption_position or "bottom", caption_png,
             style=caption_style or "classic", person=person or "",
         )
-        cmd += ["-loop", "1", "-i", str(caption_png)]
+        cmd += ["-loop", "1", "-t", f"{duration:.3f}", "-i", str(caption_png)]
+        when = f":enable='gte(t,{caption_at:.3f})'" if caption_at is not None and 0 < caption_at < duration else ""
+        graph.append(f"{last}[{inputs}:v]overlay=0:0{when}[worded]")
+        last, inputs = "[worded]", inputs + 1
     if song:
         cmd += ["-i", str(song)]
+        graph.append(f"[{inputs}:a]volume=0.22,aloop=loop=-1:size=2000000000[song]")
+        graph.append("[0:a][song]amix=inputs=2:duration=first:dropout_transition=0[mixed]")
+        heard, inputs = "[mixed]", inputs + 1
 
-    if caption.strip() and song:
-        cmd += [
-            "-filter_complex",
-            f"[0:v]{vf}[base];[base][1:v]overlay=0:0[v];"
-            f"[2:a]volume=0.22,aloop=loop=-1:size=2000000000[song];"
-            f"[0:a][song]amix=inputs=2:duration=first:dropout_transition=0[a]",
-            "-map", "[v]", "-map", "[a]",
-        ]
-    elif caption.strip():
-        cmd += [
-            "-filter_complex",
-            f"[0:v]{vf}[base];[base][1:v]overlay=0:0[v]",
-            "-map", "[v]", "-map", "0:a?",
-        ]
-    elif song:
-        cmd += [
-            "-filter_complex",
-            f"[0:v]{vf}[v];"
-            f"[1:a]volume=0.22,aloop=loop=-1:size=2000000000[song];"
-            f"[0:a][song]amix=inputs=2:duration=first:dropout_transition=0[a]",
-            "-map", "[v]", "-map", "[a]",
-        ]
-    else:
-        cmd += ["-vf", vf, "-map", "0:v", "-map", "0:a?"]
-
+    cmd += ["-filter_complex", ";".join(graph), "-map", last, "-map", heard]
     cmd += [
         "-t", f"{duration:.3f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",

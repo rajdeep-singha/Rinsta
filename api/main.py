@@ -10,6 +10,8 @@ from api.schemas import (
     Coverage,
     ClipCreate,
     ClipUpdate,
+    EditAnswer,
+    EditAsk,
     HighlightEvent,
     MergeUpdate,
     Music,
@@ -333,6 +335,16 @@ def make_reel(project_id: str, body: ReelPlan):
         return store.auto_reel(project_id, body.model_dump())
     except KeyError:
         raise HTTPException(404, "No song with that id.")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/api/projects/{project_id}/reel/plan", response_model=EditAnswer)
+def plan_reel(project_id: str, body: EditAsk):
+    """How someone wants the reel cut, in words, made into a plan. Nothing is built: the plan goes back to the page."""
+    _project(project_id)
+    try:
+        return store.reel_plan(project_id, body.words, body.plan.model_dump())
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

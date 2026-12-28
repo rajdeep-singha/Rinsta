@@ -52,9 +52,15 @@ YT_PROXY = _get("YT_PROXY")
 YT_MAX_HEIGHT = int(_get("YT_MAX_HEIGHT", "720") or 720)
 # Extra folders to look in for ffmpeg, yt-dlp and swiftc, colon separated.
 TOOL_PATH = _get("CRICREEL_TOOL_PATH", "/opt/homebrew/bin:/usr/local/bin")
-# The Cursor agent, for ranking and caption wording. Not used until a key is set.
+# The editor, which turns "how to cut it" in words into a reel's plan: cricreel/editor.py. The Cursor agent when
+# its key is set, Claude when ANTHROPIC_API_KEY is. With neither there is no editor; the rest works without one.
 CURSOR_API_KEY = _get("CURSOR_API_KEY")
 CURSOR_MODEL = _get("CURSOR_MODEL", "composer-2.5")
+# The model the editor asks through the Cursor key. Its own setting, so it can be a stronger one than the rest uses:
+# any model the key can use, such as grok-4.7 or composer-2.5.
+EDITOR_MODEL = _get("EDITOR_MODEL", "claude-opus-5-6")
+ANTHROPIC_API_KEY = _get("ANTHROPIC_API_KEY")
+CLAUDE_MODEL = _get("CLAUDE_MODEL", "claude-opus-5-6")
 
 # Where files are kept: "local" is the workspaces folder, "r2" is a Cloudflare R2 bucket.
 STORE = _get("STORE", "local")
