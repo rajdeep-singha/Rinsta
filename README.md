@@ -1,8 +1,99 @@
 # cricreel
 
-Highlight desk for Instagram clips. Load a match or a podcast, mark the moment, download a vertical cut and the caption.
+cricreel turns a full recording of a local cricket match into short vertical reels for Instagram. On the site it is called Rinsta.
 
-The files it downloads go in `workspaces/` and stay out of git.
+Give it the YouTube link of a match that was streamed with a CricHeroes score bar. It finds every four, six and wicket, cuts a clip round each ball, and builds a reel for one player: their batting, their bowling or their fielding. Nobody has to watch the match to do it.
+
+## What it does
+
+1. **Takes a match.** A YouTube link, or an uploaded video. The scorecard comes from CricHeroes.
+2. **Finds the moments.** It reads the score bar through the whole match, so it knows when each four, six and wicket was scored and who was batting and bowling.
+3. **Puts each clip on the ball.** The score bar changes some time after the ball. The bat's sound, and then a model looking at frames of the pitch, find the ball itself, and the clip starts on the bowler's run-up.
+4. **Builds a player's reel.** Choose a player and a side of their game. Their clips are cut tall, marked 4, 6 or OUT, joined, given a song and an end card.
+5. **Takes direction in words.** "Only his wickets, the best first, no music", or "fix the clips, the run-up is too long". An editor model turns the words into a plan and the reel is cut to it.
+6. **Shares it.** Download the reel, or make a public page for it.
+
+There is also a desk for cutting a clip by hand from a match or a podcast: mark the moment, download a vertical cut and the caption.
+
+## Architecture
+
+Four pieces. The web app is the only thing a person touches, the API keeps no files of its own, the worker does everything slow, and the bucket holds every file and all the state.
+
+```mermaid
+flowchart LR
+    person(["Person in a browser"])
+    web["Web app<br/>React + Vite, on Vercel"]
+    api["API<br/>FastAPI, on Render"]
+    worker["Worker<br/>Modal: ffmpeg, OCR, sound, picture check"]
+    bucket[("Cloudflare R2<br/>videos, clips, reels, songs, match state")]
+    google["Google sign-in<br/>or an access code"]
+    youtube["YouTube<br/>the match video"]
+    cricheroes["CricHeroes<br/>the scorecard"]
+    model["Editor model<br/>through a Cursor or Anthropic key"]
+
+    person --> web
+    web -. "who is this" .-> google
+    web -- "requests, with a token" --> api
+    web -- "plays video and reels from signed links" --> bucket
+    api -- "starts jobs, reads progress" --> worker
+    api <-- "match state as JSON" --> bucket
+    worker <-- "video in, clips and reels out" --> bucket
+    worker -- "downloads" --> youtube
+    worker -- "reads" --> cricheroes
+    api -- "reads, when a scorecard link is pasted" --> cricheroes
+    worker -- "frames of each ball, and the words someone typed" --> model
+```
+
+| Piece | Where it runs | What it is for | Code |
+|---|---|---|---|
+| Web app | Vercel | The pages: new match, matches, a match and its reel, public reel pages | `web/` |
+| API | Render | Sign-in, who may see which match, starting jobs, handing out links | `api/` |
+| Worker | Modal | Downloading, scanning, finding moments, checking clips, cutting and joining | `modal_app.py`, `cricreel/`, `api/media.py` |
+| Storage | Cloudflare R2 | Every file and each match's state. Matches older than `RETAIN_HOURS` are deleted | `api/files.py` |
+| Editor model | Cursor or Anthropic | Looks at each ball, and turns typed words into a cut plan | `cricreel/editor.py` |
+
+On one machine the same code runs with no cloud at all: `STORE=local` keeps files in `workspaces/` (which stays out of git), `RUNNER=local` runs the jobs in the API's own process, and with no sign-in set up there is none.
+
+## From a match to a reel
+
+```mermaid
+flowchart TD
+    link["Match link or upload"] --> download["Download the video"]
+    download --> scan["Read the score bar on every second<br/>scan.py"]
+    scan --> timeline["Score states, innings by innings<br/>timeline.py"]
+    card["CricHeroes scorecard"] --> events
+    timeline --> events["Each four, six and wicket, checked against the card<br/>events.py, score.py"]
+    events --> sound["Move each moment onto the sound of the bat<br/>sound.py"]
+    sound --> check["Show each ball to the model, cut the clip round it<br/>check.py"]
+    check --> moments[("The match's moments")]
+
+    moments --> pick["Choose a player and a side of their game<br/>pick.py"]
+    words["How to cut it, in words"] --> plan["The editor makes a plan<br/>editor.py, plan.py"]
+    plan --> pick
+    plan -. "fix the clips" .-> again["Look at those clips again, closely<br/>check.py"]
+    again --> pick
+    pick --> cut["Cut each clip tall, where the cricket is<br/>framing.py"]
+    cut --> mark["4, 6 or OUT on each clip"]
+    mark --> join["Join, add the song and the end card"]
+    join --> reel(["The reel: download it or make it public"])
+```
+
+The first half runs once a match, when someone presses "Find the moments". The second half runs each time a reel is made, and takes a minute or two.
+
+## Where things are
+
+```
+api/                   the web API: routes (main.py), match state and jobs (store.py), sign-in (auth.py), files (files.py),
+                       and cutting, marking and joining clips with ffmpeg (media.py)
+cricreel/              the engine, usable from the command line with no API
+cricreel/highlights/   finding and timing the moments: scan, timeline, events, score, sound, check, pick, plan, framing
+cricreel/scorecard/    reading a CricHeroes scorecard
+cricreel/overlay/      reading the score bar off a frame: the score, the overs, the batters and the bowler
+cricreel/editor.py     the one place a model is asked anything
+modal_app.py           the worker, as Modal sees it
+web/                   the site
+tests/                 uv run pytest
+```
 
 ## Settings
 
