@@ -56,9 +56,12 @@ TOOL_PATH = _get("CRICREEL_TOOL_PATH", "/opt/homebrew/bin:/usr/local/bin")
 # its key is set, Claude when ANTHROPIC_API_KEY is. With neither there is no editor; the rest works without one.
 CURSOR_API_KEY = _get("CURSOR_API_KEY")
 CURSOR_MODEL = _get("CURSOR_MODEL", "composer-2.5")
-# The model the editor asks through the Cursor key. Its own setting, so it can be a stronger one than the rest uses:
-# any model the key can use, such as grok-4.7 or composer-2.5.
+# The model the editor asks through the Cursor key, to turn words into a plan. Its own setting, so it can be a
+# stronger one than the rest uses: any model the key can use.
 EDITOR_MODEL = _get("EDITOR_MODEL", "claude-opus-5-6")
+# The model shown each ball's frames (cricreel/highlights/check.py). Its own setting again, because reading a
+# sheet of small frames is a different job from reading a sentence, and the models are not equally good at it.
+CHECK_MODEL = _get("CHECK_MODEL", "claude-opus-5-6")
 ANTHROPIC_API_KEY = _get("ANTHROPIC_API_KEY")
 CLAUDE_MODEL = _get("CLAUDE_MODEL", "claude-opus-5-6")
 

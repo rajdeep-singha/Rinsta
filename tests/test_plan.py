@@ -52,7 +52,7 @@ def test_a_plan_is_made_whole_and_a_wrong_value_is_refused():
     assert plan == {
         "player": "Bala", "song": "", "seconds": 600.0, "role": "both", "order": "match", "catches": "wide",
         "captions": "tag", "pace": "normal", "sound": "both", "kinds": ["wicket", "four"],
-        "dismissals": [], "drop": ["a", "b"], "fade": False,
+        "dismissals": [], "drop": ["a", "b"], "rectify": [], "trim": {}, "fade": False,
     }
     assert plans.clean(ReelPlan(player="Bala").model_dump()) == plans.clean({"player": "Bala"})   # the API's shape is the plan's
     for wrong in ({"order": "backwards"}, {"dismissals": ["hit wicket"]}, {"seconds": "long"}):
@@ -283,3 +283,70 @@ def test_the_shout_is_where_the_sound_steps_up_and_stays_up():
     assert abs(at * sound.SHOUT_HOP - 20.0) <= 0.5 and rise[at] > 10
     assert sound.first_shout(sound.rises(rng.normal(0, 0.01, rate * 40))) is None      # a steady crowd: nobody shouted
     assert sound.first_shout([]) is None
+
+
+def test_a_plan_can_ask_for_clips_to_be_looked_at_again_and_for_an_end_to_be_moved():
+    plan = plans.clean({"player": "Bala", "role": "bowling", "rectify": ["stumps", "stumps"], "trim": {"deep": [1.5, 0], "keeper": [0, 0]}})
+    assert plan["rectify"] == ["stumps"] and plan["trim"] == {"deep": [1.5, 0.0]}  # a trim that moves nothing is no trim
+    rows = pick(MATCH, 0, "Bala", "bowling")
+    assert plans.to_rectify(plan, rows) == {"stumps"}
+    assert plans.to_rectify(plans.clean({"rectify": ["all"]}), rows) == {"deep", "keeper", "stumps"}
+    assert plans.clean({"trim": {"deep": [99, -99]}})["trim"] == {"deep": [5.0, -5.0]}
+    with pytest.raises(ValueError, match="trim"):
+        plans.clean({"trim": {"deep": "later"}})
+    # the deep catch is 100 to 112 with its ball at 105: its start moves and nothing else
+    assert plans.look(plan, MATCH[0])["start"] == 101.5 and plans.look(plan, MATCH[0])["end"] == 112
+    # however far an end is moved, a second is kept each side of the ball
+    far = plans.clean({"trim": {"deep": [5, -5]}})
+    assert (plans.look(far, MATCH[0])["start"], plans.look(far, MATCH[0])["end"]) == (104.0, 107.0)
+    said = plans.said(plan, rows)
+    assert "1 clip is looked at again, closely, and cut from the bowler's run-up before the reel is made." in said
+    assert "The wicket at" in said and "starts 1.5s later." in said
+    assert "Every clip is looked at again" in plans.said(plans.clean({"player": "Bala", "role": "bowling", "rectify": ["all"]}), rows)
+
+
+def test_the_editor_can_ask_for_a_rectify_or_a_trim_and_only_of_moments_the_match_has():
+    words = editor.brief("fix the clips", {"player": "Bala"}, MATCH)
+    assert '"rectify"' in words and '"trim"' in words
+    said = json.dumps({"plan": {"rectify": ["all", "stumps", "nobody"],
+                                "trim": {"deep": [2, 0], "nobody": [1, 1], "keeper": "later", "ran": [True, 1]}}})
+    made, _ = editor.read(said, {"player": "Bala", "role": "bowling"}, MATCH)
+    assert made["rectify"] == ["all", "stumps"] and made["trim"] == {"deep": [2.0, 0.0]}
+    # said again with nothing to fix, a rectify asked for before is taken off
+    cleared, _ = editor.read(json.dumps({"plan": {"rectify": []}}), made, MATCH)
+    assert cleared["rectify"] == [] and cleared["trim"] == {"deep": [2.0, 0.0]}
+
+
+@needs_ffmpeg
+def test_a_reel_asked_to_rectify_looks_at_those_clips_before_it_is_cut(desk, monkeypatch):
+    pid = _match(desk, FOUND)
+    looked = []
+
+    def rectify(video, events, see):
+        looked.extend(event.ball for event in events)
+        for event in events:
+            event.checked, event.start = "close", round(event.start + 0.2, 2)  # some waiting comes off the front
+        return len(events)
+
+    monkeypatch.setattr(editor, "ready", lambda: True)
+    monkeypatch.setattr("cricreel.highlights.check.rectify", rectify)
+    monkeypatch.setattr(store, "_look_over", lambda video, events: None)
+    # Bala took two wickets. Only Dev's, from 1.0 to 3.9 with its ball at 1.1, is said to be wrong
+    data = store.auto_reel(pid, {"player": "Bala", "role": "bowling", "rectify": ["dev-out"], "catches": "pitch"})
+    assert data["auto"]["status"] == "done", data["auto"]
+    assert looked == [1.1]
+    after = {row["id"]: row for row in store.load_highlights(pid)}
+    assert after["dev-out"]["checked"] == "close" and after["dev-out"]["start"] == 1.2
+    assert after["asha-out"].get("checked", "") == "" and after["asha-out"]["start"] == 0.1   # not named: not looked at
+    clips = {clip["label"]: clip for clip in store.load(pid)["clips"]}
+    assert clips["WICKET — dev-out"]["start"] == 1.2 and clips["WICKET — asha-out"]["start"] == 0.1
+    assert abs(data["reel_seconds"] - (0.9 + 2.7)) < 0.2          # the clip is cut from where the close look put it
+
+
+@needs_ffmpeg
+def test_a_rectify_with_no_editor_fails_and_says_why(desk, monkeypatch):
+    pid = _match(desk, FOUND)
+    monkeypatch.setattr(editor, "ready", lambda: False)
+    monkeypatch.setattr(store, "_look_over", lambda video, events: None)
+    data = store.auto_reel(pid, {"player": "Bala", "role": "bowling", "rectify": ["dev-out"]})
+    assert data["auto"]["status"] == "failed" and "editor is not set up" in data["auto"]["error"]

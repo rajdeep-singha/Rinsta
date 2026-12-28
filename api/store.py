@@ -320,20 +320,31 @@ def _look_over(video, events):
         return None
 
 
+def _as_event(row):
+    """A moment from its saved row. A row saved without a field the engine needs has it blank."""
+    from dataclasses import MISSING, fields
+    from cricreel.highlights.events import Event
+    blank = {"str": "", "int": 0, "float": 0.0}
+    values = {}
+    for field in fields(Event):
+        if field.name in row:
+            values[field.name] = row[field.name]
+        elif field.default is MISSING:
+            values[field.name] = blank.get(field.type if isinstance(field.type, str) else field.type.__name__)
+    return Event(**values)
+
+
 def _check_moments(project_id, ids):
     """Look at the ball of these moments, where nobody has yet, before a reel is made of them.
 
     Finding the moments looks at every ball. This is for the ones it could not
     ask about then: the editor was not set up, or was busy. Returns how many were looked at.
     """
-    from dataclasses import fields
-    from cricreel.highlights.events import Event
     rows = load_highlights(project_id)
     todo = [row for row in rows if row.get("id") in ids and row.get("ball") is not None and not row.get("checked")]
     if not todo or not files.fetch(source_path(project_id)):
         return 0
-    names = {field.name for field in fields(Event)}
-    events = [Event(**{name: value for name, value in row.items() if name in names}) for row in todo]
+    events = [_as_event(row) for row in todo]
     counts = _look_over(source_path(project_id), events)
     if not counts:
         return 0
@@ -342,6 +353,28 @@ def _check_moments(project_id, ids):
     _write(_events_file(project_id), rows)
     _resync_clips(project_id, rows)
     return counts["seen"] + counts["unseen"]
+
+
+def _rectify_moments(project_id, ids):
+    """Look closely at these moments again and cut each from its run-up, because someone said the clips are not right.
+
+    Returns how many clips changed. With no editor to look, it says so: they asked for a fix and would not get one.
+    """
+    from cricreel import editor
+    from cricreel.highlights import check
+    if not editor.ready():
+        raise ValueError("The clips could not be looked at again: the editor is not set up.")
+    rows = load_highlights(project_id)
+    todo = [row for row in rows if row.get("id") in ids and row.get("ball") is not None]
+    if not todo or not files.fetch(source_path(project_id)):
+        return 0
+    events = [_as_event(row) for row in todo]
+    changed = check.rectify(source_path(project_id), events, editor.see)
+    for row, event in zip(todo, events):
+        row.update(asdict(event))
+    _write(_events_file(project_id), rows)
+    _resync_clips(project_id, rows)
+    return changed
 
 
 # ---------- where across the picture a clip is cut ----------
@@ -1079,6 +1112,13 @@ def _auto_reel(project_id):
                     rows = _plan_rows(project_id, plan) or rows  # a ball that could not be found has dropped out
             except Exception:
                 pass  # the reel is made of the clips as they are
+            _auto_note(project_id, step="cutting")
+        again = plans.to_rectify(plan, rows)
+        if again:
+            # They said these clips are not right. Each is looked at closely before it is cut.
+            _auto_note(project_id, step="checking")
+            _rectify_moments(project_id, again)
+            rows = _plan_rows(project_id, plan) or rows
             _auto_note(project_id, step="cutting")
         clip_ids = []
         for row in rows:

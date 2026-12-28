@@ -15,6 +15,8 @@ class ReelPlan(BaseModel):
     kinds: list[str] = []        # wicket, six, four. Empty is every kind.
     dismissals: list[str] = []   # caught, bowled, lbw, stumped, run_out, caught_and_bowled. Empty is every wicket.
     drop: list[str] = []         # ids of moments left out
+    rectify: list[str] = []      # ids of moments whose clip is looked at again and cut again, or "all"
+    trim: dict[str, list[float]] = {}  # a moment's id to [seconds its start moves, seconds its end moves], later being more
     order: str = "match"         # match, best_first, best_last
     catches: str = "wide"        # wide: an outfield catch cuts to the whole picture. pitch: it stays on the pitch.
     captions: str = "tag"        # tag: 4, 6 or OUT on each clip. card: the scorecard line. none: nothing.

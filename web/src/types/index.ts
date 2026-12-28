@@ -62,6 +62,8 @@ export type ReelCut = {
   kinds: EventKind[];        // empty is every kind
   dismissals: Dismissal[];   // empty is every wicket
   drop: string[];            // ids of moments left out
+  rectify: string[];         // ids of moments whose clip is looked at again and cut again, or "all"
+  trim: Record<string, [number, number]>; // a moment's id to seconds its start and its end move, later being more
   order: "match" | "best_first" | "best_last";
   catches: "wide" | "pitch"; // wide: an outfield catch cuts to the whole picture, to show the fielder
   captions: "tag" | "card" | "none"; // tag: 4, 6 or OUT on each clip. card: the scorecard's line.

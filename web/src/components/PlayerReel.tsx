@@ -16,7 +16,7 @@ const ROLES: { id: ReelRole; label: string }[] = [
 
 /** A reel cut the plain way. Telling the editor how to cut it changes these. */
 const PLAIN: ReelCut = {
-  kinds: [], dismissals: [], drop: [], order: "match", catches: "wide", captions: "tag", fade: false, pace: "normal",
+  kinds: [], dismissals: [], drop: [], rectify: [], trim: {}, order: "match", catches: "wide", captions: "tag", fade: false, pace: "normal",
   sound: "both",
 };
 
@@ -74,6 +74,8 @@ function cutWords(cut: ReelCut): string[] {
     cut.kinds.length ? `Only ${cut.kinds.map((kind) => KIND[kind]).join(" and ")}` : "",
     cut.dismissals.length ? `Only ${cut.dismissals.map((how) => how.replace(/_/g, " ")).join(", ")}` : "",
     cut.drop.length ? `${cut.drop.length} left out` : "",
+    cut.rectify.includes("all") ? "Every clip looked at again" : cut.rectify.length ? `${count(cut.rectify.length, "clip", "clips")} looked at again` : "",
+    Object.keys(cut.trim).length ? `${count(Object.keys(cut.trim).length, "clip", "clips")} trimmed` : "",
     cut.order === "best_first" ? "Best first" : cut.order === "best_last" ? "Building to the best" : "",
     cut.catches === "pitch" ? "Catches stay on the pitch" : "",
     cut.fade ? "Fades" : "",
@@ -214,7 +216,7 @@ export default function PlayerReel({
             rows={2}
             maxLength={600}
             disabled={busy || asking}
-            placeholder="Only his wickets, the best first, cut tight, no music"
+            placeholder="Only his wickets, the best first, cut tight, no music. Or: fix the clips, the run-up is too long"
             onChange={(event) => setWords(event.target.value)}
           />
         </label>
@@ -242,7 +244,16 @@ export default function PlayerReel({
       </div>
       {person ? (
         <div className="row" style={{ marginTop: 16 }}>
-          <button type="button" className="btn" disabled={busy || asking || !theirs.length} onClick={() => onMake(whole())}>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || asking || !theirs.length}
+            onClick={() => {
+              onMake(whole());
+              // Looking at the clips again is done once, for this reel. The next reel is not asked to do it again.
+              if (cut.rectify.length) setCut({ ...cut, rectify: [] });
+            }}
+          >
             {starting ? (<><Spinner />Starting</>) : "Make the reel"}
           </button>
           <span className="soft">

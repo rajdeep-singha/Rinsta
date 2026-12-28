@@ -63,7 +63,8 @@ def _ask_cursor(prompt, picture=None):
     try:
         # Shown a picture it is asked one question about it, so it gets no tools to go looking with.
         result = Agent.prompt(message, AgentOptions(
-            api_key=config.CURSOR_API_KEY, model=config.EDITOR_MODEL, local=LocalAgentOptions(cwd=cwd),
+            api_key=config.CURSOR_API_KEY, model=config.EDITOR_MODEL if picture is None else config.CHECK_MODEL,
+            local=LocalAgentOptions(cwd=cwd),
             tools=None if picture is None else []))
     except CursorSDKError as exc:
         raise NoEditor(f"The editor could not be reached ({str(exc)[:120]}).")
@@ -136,6 +137,13 @@ The options, each with the only values it may have:
   and run outs that were theirs), both (all of these).
 {lists}
 - "drop": a list of ids of moments to leave out, from the moments below.
+- "rectify": a list of ids of moments whose clip is looked at again in the video and cut again, or ["all"] for every
+  clip in the reel. Use it when they say a clip, or the clips, are wrong, off, badly timed, missing the ball or not
+  perfect, that a run-up is too long, or ask to fix, rectify, correct, redo or recheck them. [] asks for none.
+- "trim": an object: a moment's id to [seconds to move its start, seconds to move its end]. Positive is later,
+  negative earlier, 0 leaves that end alone, and {round(plans.TRIM_MOST)} is the most. Use it only when they say which end of
+  which clip to move and which way, such as "start the stumping two seconds later" or "let the catch run longer".
+  With no number said, move it 1.5. A clip that is just wrong goes in "rectify", not here.
 - "order": match (as they were played), best_first, best_last (building to the best).
 - "catches": wide (after the ball, a catch in the outfield is shown in the whole picture, so the fielder is seen) or
   pitch (the picture stays on the pitch).
@@ -196,9 +204,18 @@ def read(text, plan, rows, songs=()):
     for name, choices in plans.LISTS.items():
         if isinstance(changes.get(name), list):
             out[name] = [value for value in choices if value in changes[name]]
+    known = {row.get("id") for row in rows}
     if isinstance(changes.get("drop"), list):
-        known = {row.get("id") for row in rows}
         out["drop"] = sorted({str(value) for value in changes["drop"]} & known)
+    if isinstance(changes.get("rectify"), list):
+        out["rectify"] = sorted({str(value) for value in changes["rectify"]} & (known | {plans.ALL}))
+    if isinstance(changes.get("trim"), dict):
+        out["trim"] = {}
+        for name, by in changes["trim"].items():
+            numbers = isinstance(by, list) and len(by) == 2 and all(
+                isinstance(value, (int, float)) and not isinstance(value, bool) for value in by)
+            if name in known and numbers:
+                out["trim"][name] = by
     if isinstance(changes.get("fade"), bool):
         out["fade"] = changes["fade"]
     if isinstance(changes.get("seconds"), (int, float)) and not isinstance(changes["seconds"], bool):

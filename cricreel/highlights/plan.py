@@ -24,6 +24,9 @@ CHOICES = {
 }
 LISTS = {"kinds": KINDS, "dismissals": DISMISSALS}
 LONGEST = 600.0
+ALL = "all"          # in "rectify": every clip in the reel
+TRIM_MOST = 5.0      # the most either end of a clip is moved when someone asks for it by name
+TRIM_KEEP = 1.0      # and this much is always kept each side of the ball
 
 WIDE_AFTER = 1.2     # a catch is shown whole from this long after the bat: by then the ball is in the air
 WIDE_LEAST = 1.5     # and only if this much of the clip is left to show it
@@ -53,8 +56,29 @@ def clean(plan):
             raise ValueError(f"{name} holds any of: {', '.join(choices)}.")
         out[name] = [value for value in choices if value in values]
     out["drop"] = sorted({str(value) for value in plan.get("drop") or []})
+    out["rectify"] = sorted({str(value) for value in plan.get("rectify") or []})
+    out["trim"] = _trims(plan.get("trim"))
     out["fade"] = bool(plan.get("fade"))
     return out
+
+
+def _trims(trim):
+    """{moment id: [seconds the start moves, seconds the end moves]}, later being more. Ones that move nothing are dropped."""
+    out = {}
+    for name, by in (trim or {}).items() if isinstance(trim, dict) else ():
+        try:
+            start, end = (round(min(TRIM_MOST, max(-TRIM_MOST, float(value))), 2) for value in by)
+        except (TypeError, ValueError):
+            raise ValueError("trim is a moment's id with two numbers: seconds to move its start, and its end.")
+        if start or end:
+            out[str(name)] = [start, end]
+    return out
+
+
+def to_rectify(plan, rows):
+    """The ids, among these moments, of the clips a plan asks to have looked at again."""
+    asked = set(plan.get("rectify") or ())
+    return {row["id"] for row in rows if ALL in asked or row.get("id") in asked}
 
 
 def outfield(row):
@@ -73,6 +97,13 @@ def look(plan, row):
     if plan["pace"] == "tight" and inside:
         before, after = TIGHT.get(row.get("kind"), TIGHT["four"])
         start, end = round(max(start, ball - before), 3), round(min(end, ball + after), 3)
+    by = (plan.get("trim") or {}).get(row.get("id"))
+    if by:
+        # Someone said which end of this clip to move, and which way. The ball stays in it.
+        start, end = max(0.0, start + by[0]), end + by[1]
+        if inside:
+            start, end = min(start, ball - TRIM_KEEP), max(end, ball + TRIM_KEEP)
+        start, end = round(start, 3), round(max(end, start + 2 * TRIM_KEEP), 3)
     wide = None
     if plan["catches"] == "wide" and inside and outfield(row) and end - (ball + WIDE_AFTER) >= WIDE_LEAST:
         wide = round(ball + WIDE_AFTER, 3)
@@ -106,6 +137,15 @@ def said(plan, rows, song=""):
         lines.append("Only wickets that were " + ", ".join(name.replace("_", " ") for name in plan["dismissals"]) + ".")
     if plan["drop"]:
         lines.append(_count(len(plan["drop"]), "moment", "moments") + " left out by name.")
+    again = len(to_rectify(plan, rows))
+    if again:
+        lines.append(("Every clip is" if again == len(rows) else _count(again, "clip is", "clips are"))
+                     + " looked at again, closely, and cut from the bowler's run-up before the reel is made.")
+    for row in rows:
+        by = plan["trim"].get(row.get("id"))
+        if by:
+            moves = [f"{end} {abs(move):g}s {'later' if move > 0 else 'earlier'}" for end, move in zip(("starts", "ends"), by) if move]
+            lines.append(f"The {row.get('kind')} at {row.get('over') or '?'} {' and '.join(moves)}.")
     wide = sum(1 for cut in looks if cut["wide_from"] is not None)
     if wide:
         lines.append(f"{_count(wide, 'catch cuts', 'catches cut')} to the whole picture after the ball, to show the fielder.")

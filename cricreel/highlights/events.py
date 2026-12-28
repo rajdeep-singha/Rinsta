@@ -38,6 +38,9 @@ WICKET_FOLLOW = 6.0  # a wicket keeps more after it: the appeal, the finger, the
 GIVEN_LATE = {"stumped": 3.0, "run_out": 3.0}
 # A catch comes down seconds after the bat, and then whoever took it comes in to the bowler.
 HELD_ON = {"caught": 2.0}
+# A clip looked at closely starts just before the bowler is seen to set off, not a fixed time before the ball.
+RUN_UP = 0.75      # this long before the first frame the bowler is running in
+LEAD_LEAST = 2.0   # and never less than this before the ball, nor more than the usual lead, whatever was seen
 SHORTEST = 1.0     # a clip runs at least this long past the ball, card or no card
 SWING = 0.7        # the pitch moves most a little after the bat meets the ball
 UNHEARD = 1.0      # timed by movement alone, the ball is more often earlier than later: the clip leans that way
@@ -90,7 +93,10 @@ class Event:
     card_seen: bool = False     # the card time was seen in the picture, not worked out from the movement
     how: str = ""               # a wicket's kind from the card: caught, bowled, lbw, stumped, run_out, caught_and_bowled
     fielder: str = ""           # who caught it, stumped it or ran them out, when the card says
-    checked: str = ""           # seen: the ball was looked for in the picture and found. unseen: looked for, not found. "": not looked at
+    # seen: the ball was looked for in the picture and found. close: looked at again, closely, and cut from the
+    # run-up. unseen: looked for, not found. "": not looked at
+    checked: str = ""
+    runup: float | None = None  # when the bowler was seen to set off for this ball, from a close look
 
 
 def event_key(event):
@@ -110,12 +116,13 @@ def ball_time(event):
     return round(get("start", 0.0) + (7.0 if get("kind") == "wicket" else 4.0), 2)
 
 
-def cut(kind, ball, card=None, heard=False, seen=True, how="", sure=False):
+def cut(kind, ball, card=None, heard=False, seen=True, how="", sure=False, runup=None):
     """Where a clip starts and ends for a ball played at `ball`: the run-up to a few seconds after, and none of the card.
 
     heard: the time is the sound of the bat. seen: the pitch was seen to move for this ball.
     how: a wicket's kind, when the card gives it.
     sure: the ball was found in the picture itself, so the run-up needs no slack for a time that may be out.
+    runup: when the bowler was seen to set off. The clip starts just before that, and not a fixed time before the ball.
     """
     lead, follow = (LEAD, FOLLOW)
     if kind == "wicket":
@@ -123,6 +130,8 @@ def cut(kind, ball, card=None, heard=False, seen=True, how="", sure=False):
         follow = WICKET_FOLLOW + HELD_ON.get(how, 0.0)
     elif not heard and not sure:
         lead, follow = (lead + UNHEARD, follow - UNHEARD) if seen else (GUESS, GUESS)
+    if runup is not None:
+        lead = min(LEAD, max(LEAD_LEAST, ball - runup + RUN_UP))
     end = ball + follow
     if card is not None:
         end = max(ball + SHORTEST, min(end, card - CARD_CLEAR))

@@ -15,6 +15,12 @@ bar's last change, and then the place it points at is looked at closely. A
 moment whose ball still cannot be found is marked unseen, and a reel made in
 one go leaves it out: a clip with no ball in it is worse than no clip.
 
+Someone who watches a reel and says a clip is still not right gets a closer
+look at it: close() shows the seconds round the ball again and asks two things,
+the frame the bowler is first seen running in and the frame the ball reaches
+the batter. The clip then starts just before the run-up that was seen, where
+the first look starts every clip the same four seconds before the ball.
+
 With no editor set up, nothing is looked at and the moments keep their times.
 """
 import io
@@ -44,6 +50,7 @@ AHEAD = 4.0        # and this far after the moment's time
 MOST = 64          # frames on the biggest sheet
 AGREE = 1.0        # a ball seen this near the bat that was heard is that ball: the bat's time, the finer of the two, is kept
 WORKERS = 6        # moments looked at at once
+CLOSE = (6.0, 4.0)  # a close look shows this long before and after the ball it has
 
 WHAT = {"six": "the batter hits it for six", "four": "the batter hits it for four", "wicket": "the batter is out"}
 
@@ -118,6 +125,38 @@ def brief(kind, how, count, step):
     )
 
 
+def close_brief(kind, how, count, step):
+    """What the model is asked on a close look: where the run-up starts as well as where the ball is."""
+    what = WHAT.get(kind, WHAT["four"])
+    if kind == "wicket" and how:
+        what += f" ({how.replace('_', ' ')})"
+    return (
+        f"The picture is {count} frames of a cricket match, {step:g} seconds apart, in order left to right and top to bottom. "
+        "Each frame has its number in its top left corner. The camera does not move and looks down the pitch: the bowler "
+        "runs in from one end and bowls to the batter on strike at the other, who may be the near one or the far one. "
+        f"In these frames a ball is bowled and {what}. A clip of it is being cut, and it should start as the bowler sets off.\n\n"
+        "Find two frames.\n"
+        '"runup": the first frame in which the bowler who bowls this ball is seen running in to bowl it. Someone standing, '
+        "walking back to their mark or walking across is not running in. If the bowler is already running in in frame 1, say 1.\n"
+        '"frame": the frame in which the ball reaches the batter: the bat meeting the ball, or, if the bat misses, the ball '
+        "passing the batter or hitting the stumps. The bowler lets the ball go about half a second before that.\n\n"
+        'Answer with JSON only: {"runup": <frame>, "frame": <frame>}. '
+        'If no ball is bowled anywhere in these frames, answer {"frame": null}.'
+    )
+
+
+def read_close(text, count):
+    """(the frame the bowler sets off in or None, the frame the ball reaches the batter in or None) from a close look."""
+    frame = read(text, count)
+    if frame is None:
+        return None, None
+    answer = json.loads(re.search(r"\{[^{}]*\}", text, re.S).group(0))
+    runup = answer.get("runup")
+    if isinstance(runup, bool) or not isinstance(runup, (int, float)) or not 1 <= runup < frame:
+        return None, frame  # no run-up it could name, or one after the ball: the ball alone is used
+    return int(round(runup)), frame
+
+
 def read(text, count):
     """The frame number the model gave, from 1 to count, or None when it said no ball is bowled."""
     found = re.search(r"\{[^{}]*\}", text or "", re.S)
@@ -177,6 +216,77 @@ def find(video, event, see, x=0.5):
         if again is not None:
             found = again
     return found
+
+
+def _close_look(video, event, at, see, x):
+    """(when the bowler sets off or None, when the ball reaches the batter or None) in the seconds round `at`."""
+    start, count = max(0.0, at - CLOSE[0]), int(round(sum(CLOSE) / STEP))
+    pictures = frames(video, start, count, STEP, x)
+    if len(pictures) < 2:
+        raise Unclear("no frames")
+    words, picture = close_brief(event.kind, event.how, len(pictures), STEP), sheet(pictures)
+    for last in (False, True):
+        try:
+            runup, frame = read_close(see(words, picture), len(pictures))
+            break
+        except Unclear:
+            if last:
+                raise
+    when = lambda number: None if number is None else round(start + (number - 1) * STEP, 2)
+    return when(runup), when(frame)
+
+
+def close(video, event, see, x=0.5):
+    """(when the bowler sets off or None, when the ball reaches the batter or None) for a moment looked at again.
+
+    The seconds round the ball it has are shown. If no ball is bowled in them the moment was never
+    right, so it is searched for as a moment nobody has looked at is, and then looked at closely.
+    """
+    runup, ball = _close_look(video, event, event.ball, see, x)
+    if ball is None:
+        found = find(video, event, see, x)
+        if found is None:
+            return None, None
+        runup, ball = _close_look(video, event, found, see, x)
+        if ball is None:
+            return None, found
+    return runup, ball
+
+
+def place_close(event, runup, found):
+    """Cut a moment from the run-up that was seen on a close look. Returns True when its clip changed."""
+    was = (event.start, event.end)
+    if found is None:
+        event.checked = "unseen"
+        return False
+    by_bat = event.heard and event.kind != "wicket"
+    if abs(found - event.ball) > (AGREE if by_bat else 0.0):
+        event.ball = found
+    event.checked, event.runup = "close", runup
+    event.start, event.end = cut(event.kind, event.ball, event.card, heard=event.heard, how=event.how, sure=True, runup=runup)
+    return (event.start, event.end) != was
+
+
+def rectify(video, events, see, workers=WORKERS):
+    """Look closely at each of these moments again and cut it from its run-up. Returns how many clips changed.
+
+    A moment the model cannot be asked about is left as it was.
+    """
+    todo = [event for event in events if event.ball is not None]
+    if not todo:
+        return 0
+    across = where(video, todo)
+
+    def one(pair):
+        event, x = pair
+        try:
+            return close(video, event, see, x), True
+        except Exception:
+            return (None, None), False
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        answers = list(pool.map(one, zip(todo, across)))
+    return sum(place_close(event, runup, found) for event, ((runup, found), asked) in zip(todo, answers) if asked)
 
 
 def place(event, found):

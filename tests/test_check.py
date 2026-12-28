@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from cricreel.highlights import check
-from cricreel.highlights.events import FOLLOW, LEAD, WICKET_FOLLOW, Event, cut
+from cricreel.highlights.events import FOLLOW, LEAD, LEAD_LEAST, RUN_UP, WICKET_FOLLOW, Event, cut
 from cricreel.highlights.pick import pick
 
 
@@ -155,3 +155,41 @@ def test_every_timed_moment_is_looked_at_once_and_a_model_that_fails_leaves_it_a
     assert counts == {"seen": 1, "moved": 0, "unseen": 0, "failed": 1}
     assert six.checked == "seen" and out.checked == "" and loose.checked == ""
     assert (out.start, out.end) == cut("wicket", 40.0, heard=True)
+
+
+def test_a_close_look_names_the_run_up_and_the_ball():
+    assert check.read_close('{"runup": 14, "frame": 25}', 40) == (14, 25)
+    assert check.read_close('{"runup": 30, "frame": 25}', 40) == (None, 25)  # a run-up after the ball is no run-up
+    assert check.read_close('{"frame": 25}', 40) == (None, 25)
+    assert check.read_close('{"frame": null}', 40) == (None, None)
+    assert "should start as the bowler sets off" in check.close_brief("wicket", "bowled", 40, 0.25)
+
+
+def test_a_clip_looked_at_closely_starts_just_before_the_run_up_that_was_seen():
+    out = event("wicket", 100.0, how="bowled")
+    check.place(out, 100.0)
+    assert out.start == 96.0  # the first look: the usual four seconds
+    assert check.place_close(out, 98.25, 100.0) is True
+    assert out.checked == "close" and out.runup == 98.25
+    assert (out.start, out.end) == (100.0 - 1.75 - RUN_UP, 100.0 + WICKET_FOLLOW)
+    # a run-up nobody could name keeps the usual start, one seen far back is no longer than the usual, one very late is not cut into
+    assert cut("wicket", 100.0, sure=True, runup=None)[0] == 96.0
+    assert cut("wicket", 100.0, sure=True, runup=92.0)[0] == 100.0 - LEAD
+    assert cut("six", 100.0, sure=True, runup=99.5)[0] == 100.0 - LEAD_LEAST
+
+
+@pytestmark_video
+def test_rectify_looks_closely_and_searches_again_when_the_ball_is_not_there(video):
+    # the first moment's ball is where it was thought; the second's sheet has no ball, so it is found afresh and then looked at closely
+    first, second = event("wicket", 20.0, how="bowled"), event("six", 44.0, after=30.0)
+    def model(words, picture):
+        if "is out" in words:
+            return '{"runup": 17, "frame": 25}'   # the sheet starts six seconds before: frame 25 is the ball, 17 two seconds before
+        model.six.append(words)
+        return ['{"frame": null}', '{"frame": null}', '{"frame": 9}', '{"frame": 21}', '{"runup": 15, "frame": 25}'][len(model.six) - 1]
+    model.six = []
+    assert check.rectify(video, [first, second], model, workers=1) == 2
+    assert (first.ball, first.runup, first.start, first.checked) == (20.0, 18.0, 18.0 - RUN_UP, "close")
+    # searched from ten seconds before the bar changed: frame 9 of that is 24.0, and the close look round it agrees
+    assert second.checked == "close" and second.ball == 24.0 and second.runup == 21.5
+    assert second.start == 24.0 - 2.5 - RUN_UP
