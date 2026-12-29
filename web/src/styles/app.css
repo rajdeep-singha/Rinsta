@@ -13,7 +13,8 @@ html.dark .logo img, html.dark .signin-mark { box-shadow: 0 0 0 1px var(--line);
 .icon-btn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--mid); cursor: pointer; transition: color 0.15s, border-color 0.15s; }
 .icon-btn:hover { color: var(--ink); }
 .icon-btn svg { width: 16px; height: 16px; }
-.shell-main { width: 100%; max-width: 64rem; margin: 0 auto; flex: 1; padding: 40px 20px; display: grid; gap: 24px; align-content: start; }
+/* One column that can be narrower than what is in it: a long title is cut short, and does not widen the page. */
+.shell-main { width: 100%; max-width: 64rem; margin: 0 auto; flex: 1; padding: 40px 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; }
 .shell-main.wide { max-width: 80rem; }
 
 /* Sign-in: one card in the middle of the page. */
@@ -134,14 +135,6 @@ html.dark .logo img, html.dark .signin-mark { box-shadow: 0 0 0 1px var(--line);
 .shell .topbar { position: static; padding: 0 0 16px; background: none; backdrop-filter: none; border: 0; }
 .shell .topbar .brand { display: none; }
 
-@media (max-width: 640px) {
-  .shell-head > div { gap: 12px; padding: 12px 16px; }
-  .shell-main { padding: 24px 16px 40px; }
-  .panel { padding: 16px; }
-  .pick-main { flex-wrap: wrap; }
-  .pick-main img { width: 72px; }
-  .pick-tools { width: 100%; justify-content: flex-end; }
-}
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 2.4s; }
   .progress i { transition: none; }
@@ -203,3 +196,124 @@ html.dark .logo img, html.dark .signin-mark { box-shadow: 0 0 0 1px var(--line);
 .tl-key i { display: inline-block; width: 3px; height: 14px; border-radius: 2px; }
 .key-shot { background: var(--gold); }
 .key-hook { background: var(--blue); }
+
+/* ---------- on a phone ---------- */
+/* Nothing is wider than the page: a long name wraps or is cut short, and the page is never zoomed out to fit it. */
+.page-head > div { min-width: 0; }
+.page-head h1, .page-head p { overflow-wrap: anywhere; }
+.picks, .plan, .stack, .reel-edit, .reel-edit ol, .music-tools { grid-template-columns: minmax(0, 1fr); }
+.shell-out-mark { display: none; }
+.pick-main img { cursor: pointer; }
+
+/* Clear of the notch and the home bar, and of both when the phone is on its side. */
+.shell-head { padding-top: env(safe-area-inset-top); }
+.shell-head > div { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+.shell-main { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); padding-bottom: max(40px, calc(24px + env(safe-area-inset-bottom))); }
+
+/* Under a finger: everything that is pressed is at least 40 high. */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn.sm { min-height: 40px; padding: 8px 14px; }
+  .chips { gap: 8px; }
+  .chips button { min-height: 40px; padding: 8px 14px; font-size: 14px; }
+  .tabs a { padding: 10px 12px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .field input, .field select, .field textarea { min-height: 44px; }
+  .pick-main input { width: 24px; height: 24px; }
+  .reel-trim button { width: 36px; height: 36px; border-radius: 8px; font-size: 18px; }
+  .reel-edit-main input { min-height: 40px; }
+  .music-row input[type="range"] { min-height: 36px; }
+  .tl-reel { height: 40px; }
+  .tl-song { height: 72px; }
+  /* Words that are pressed keep their place in the line, and take a finger's room round them. */
+  .link { position: relative; }
+  .link::after { content: ""; position: absolute; inset: -12px -6px; }
+  .tl-hook::after { content: ""; position: absolute; inset: 0 -8px; }
+}
+
+@media (max-width: 640px) {
+  .shell-head > div { gap: 10px; padding-top: 8px; padding-bottom: 8px; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .shell-main { gap: 16px; padding-top: 20px; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tabs a { white-space: nowrap; }
+  .shell-tools { gap: 8px; }
+  .page-head { gap: 12px; }
+  .page-head h1 { font-size: 22px; }
+  .panel { padding: 16px; }
+  /* A phone zooms into a box whose letters are smaller than this, and does not zoom back out. */
+  .shell input, .shell select, .shell textarea { font-size: 16px; }
+
+  /* The button that carries the page on is as wide as the page, with what it says about itself under it. */
+  .row > .btn:not(.sm) { flex: 1 1 100%; }
+  .build-bar { bottom: calc(10px + env(safe-area-inset-bottom)); gap: 8px; padding: 10px 12px; border-radius: 14px; }
+  .build-bar > span { flex: 1 1 100%; font-size: 13px; }
+  .build-bar > .row { flex: 1 1 100%; flex-wrap: nowrap; gap: 8px; }
+  .build-bar > .row > .btn { flex: 1 1 0; min-width: 0; padding-left: 10px; padding-right: 10px; white-space: nowrap; }
+
+  /* The list of matches: the name on two lines if it needs them, what stage it is at under it. */
+  .rows a.rowlink { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 14px 8px; }
+  .rows a.rowlink .grow { grid-column: 1; }
+  .rows a.rowlink .badge-pill { grid-column: 1; grid-row: 2; justify-self: start; }
+  .rows a.rowlink svg { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .rowlink strong { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .rows div.rowlink { flex-wrap: wrap; gap: 8px 20px; }
+  .rows div.rowlink .grow { flex: 1 1 100%; }
+
+  /* A moment: its tick, picture and words, then what it is and what can be done with it on a line of its own. */
+  .pick-main { flex-wrap: wrap; gap: 10px 12px; padding: 12px; }
+  .pick-main img { width: 88px; }
+  .pick-text strong { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .pick-tools { width: 100%; gap: 8px; }
+  .pick-tools .link { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 13px; text-decoration: none; }
+  .pick-tools .link::after { inset: -4px; }
+  .pick-tools .link:first-of-type { margin-left: auto; }
+  .pick video { max-height: 56vh; }
+
+  /* The reel and the song: the picture in the middle, what changes it under it. */
+  .reel-desk, .music-desk { gap: 16px; }
+  .reel-desk > .reel-out, .music-desk > div:first-child { width: min(260px, 78%); margin: 0 auto; }
+  .reel-edit, .music-tools { flex: 1 1 100%; }
+  .reel-edit ol > li { flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 12px; }
+  .reel-edit-main { flex: 1 1 0; gap: 8px; }
+  .reel-edit-main > strong { white-space: normal; }
+  .reel-trim { display: grid; gap: 8px; font-size: 14px; }
+  .reel-trim span { display: grid; grid-template-columns: 3.4rem 36px minmax(7ch, auto) 36px; justify-content: start; gap: 8px; }
+  .reel-edit-tools { flex: 1 1 100%; max-width: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .reel-edit-tools .link { padding: 9px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 13px; text-align: center; text-decoration: none; }
+  .reel-edit-tools .link::after { inset: -4px; }
+  .reel-edit > .row.between > .row { flex: 1 1 100%; }
+  .reel-edit > .row.between > .row > .btn { flex: 1; }
+  .reel-add { max-height: 46vh; }
+  .reel-add li { padding: 10px 0; }
+
+  .music-row > span:first-child { width: 100%; }
+  .music-row input[type="range"] { max-width: none; }
+  /* A long run of choices goes off the side and is swiped, where on a desk it wraps. */
+  .music-row .chips { flex-wrap: nowrap; width: calc(100% + 16px); margin-right: -16px; padding: 0 16px 4px 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .music-row .chips::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none; }
+  .music-row .chips button { flex: none; max-width: 78vw; }
+
+  .share-head { gap: 12px; }
+  .share-link { flex-wrap: wrap; padding: 10px 12px; }
+  .share-link a { flex: 1 1 100%; }
+  .share-link .btn { flex: 1; }
+
+  /* The public page is opened on a phone more than anywhere: the reel first and whole, the clips two across. */
+  .watch-reel { gap: 16px; }
+  .watch-reel video { width: min(300px, 86%); margin: 0 auto; }
+  .watch-reel > div { flex: 1 1 100%; min-width: 0; }
+  .watch-reel .btn { width: 100%; }
+  .watch-clips { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+  .watch-clips strong { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+
+  .signin { min-height: calc(100dvh - 160px); }
+  .signin-card { padding: 28px 20px 24px; border-radius: 20px; }
+  .signin-code { max-width: none; }
+  .signin-code button { min-height: 44px; }
+}
+/* The narrowest phones: the tabs need the room the name and the words Sign out took. */
+@media (max-width: 480px) {
+  .shell-head > div:has(.tabs) .logo-word, .shell-out { display: none; }
+  .shell-out-mark { display: grid; }
+}

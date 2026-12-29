@@ -50,9 +50,12 @@ html.dark {
 
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; min-height: 100%; background: var(--bg); }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { overflow-x: hidden; -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
+/* A press answers at once, with no grey flash and no wait to see if it is a double tap. */
+a, button, label, select, summary, input { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .app {
@@ -412,7 +415,7 @@ button.chip.active { background: var(--grad); color: var(--accent-ink); border-c
 .kind-four { color: var(--mid); background: var(--surface-2); }
 
 @media (max-width: 980px) {
-  .topbar, .stage-head, .cutbar, .clip-row, .merge-desk, .merge-row { display: grid; grid-template-columns: 1fr; }
+  .topbar, .stage-head, .cutbar, .clip-row, .merge-desk, .merge-row { display: grid; grid-template-columns: minmax(0, 1fr); }
   .workspace.with-sidebar { grid-template-columns: 1fr; }
   .sidebar { position: static; min-height: auto; border-left: 0; border-top: 1px solid var(--line); }
   .stage-tools { justify-items: stretch; }
@@ -459,4 +462,44 @@ button.chip.active { background: var(--grad); color: var(--accent-ink); border-c
 @media (prefers-reduced-motion: reduce) {
   .fade-in, .sidebar { animation: none; }
   .meter span, .chip, .clip, .event, button { transition: none; }
+}
+
+/* ---------- the clip desk on a phone ---------- */
+/* With nothing to hover, a button does not stay lifted after it is pressed. */
+@media (hover: none) {
+  button:hover:not(:disabled), .clip:hover, .merge-row:hover, .event-row:hover { transform: none; }
+}
+@media (max-width: 640px) {
+  .shell .stage { padding: 0 0 24px; }
+  .shell .topbar { gap: 8px; }
+  .link-form { min-width: 0; }
+  .stage-head h1 { font-size: 20px; overflow-wrap: anywhere; }
+  .stage-head > div, .project-pick { min-width: 0; }
+  .desk-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .desk-tabs button { padding: 11px 6px; }
+  .app input, .app select, .app textarea { font-size: 16px; }
+  .player video { max-height: 46vh; }
+  /* Start and end side by side, each with its own button under it, then the one that adds the clip. */
+  .cutbar { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 12px 0 18px; }
+  .cutbar > button { white-space: normal; padding: 11px 8px; }
+  .cutbar > button:last-child { grid-column: 1 / -1; }
+  .clips { padding: 12px; }
+  .clips-head { flex-wrap: wrap; gap: 4px 12px; }
+  /* A clip and its delete stay on one line: a list of nineteen is not twice as long. */
+  .clip-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .clip { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 12px; }
+  .clip span { grid-column: 1 / -1; }
+  .clip i { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip strong { overflow: hidden; text-overflow: ellipsis; }
+  .clip-row > button.danger { padding: 10px; white-space: normal; max-width: 5.5rem; }
+  .sidebar { padding: 16px 0 24px; }
+  .sidebar-head { position: static; }
+  .sidebar-actions > * { flex: 1 1 auto; text-align: center; }
+  .merge-col { padding: 12px; }
+  .merge-moves { justify-content: start; }
+  .merge-moves button { flex: 1; padding: 10px 8px; }
+  .tier { padding: 14px 12px 12px; }
+  .event-row { padding: 10px; }
+  .scorecard-form > * { flex: 1 1 100%; }
+  .scorecard-form input[type="url"] { flex-basis: 100%; }
 }

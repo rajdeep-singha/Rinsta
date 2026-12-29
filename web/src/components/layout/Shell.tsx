@@ -26,7 +26,15 @@ export default function Shell() {
           ) : null}
           <div className="shell-tools">
             {gate.state === "in" && gate.email ? (
-              <button type="button" className="link" onClick={gate.signOut} title={gate.email}>Sign out</button>
+              <>
+                <button type="button" className="link shell-out" onClick={gate.signOut} title={gate.email}>Sign out</button>
+                {/* On a phone the words do not fit beside the tabs: the same button, as a mark. */}
+                <button type="button" className="icon-btn shell-out-mark" onClick={gate.signOut} aria-label="Sign out" title={gate.email}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" />
+                  </svg>
+                </button>
+              </>
             ) : null}
             <button type="button" className="icon-btn" onClick={toggle} aria-label={dark ? "Use the light theme" : "Use the dark theme"}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">

@@ -36,10 +36,12 @@ export default function Landing() {
         </Link>
       </div>
       <div className="lab-list" aria-hidden="true">
-        <span className="on">Scroll</span>
-        <span>Drag</span>
-        <span>← →</span>
-        <span>Click a card</span>
+        <span className="on lab-hide-m">Scroll</span>
+        <span className="lab-hide-m">Drag</span>
+        <span className="lab-hide-m">← →</span>
+        <span className="lab-hide-m">Click a card</span>
+        <span className="on lab-only-m">Swipe</span>
+        <span className="lab-only-m">Tap a card</span>
       </div>
 
       {shot ? (

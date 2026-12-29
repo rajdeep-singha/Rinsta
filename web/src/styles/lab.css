@@ -159,14 +159,44 @@
 .lab-rows li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lab-short { color: #f0a3a0; }
 
+.lab-only-m { display: none; }
+/* A phone on its side is as wide as a small desk, and still pressed with a finger: the type a size up, room round each link. */
+@media (pointer: coarse) {
+  .lab { font-size: max(11px, 0.74vw); }
+  .lab-list { font-size: max(10px, 0.66vw); }
+  .lab-link::before { content: ""; position: absolute; inset: -14px -8px; }
+}
 @media (max-width: 760px) {
+  /* The desk's type is sized by the width of the screen, and on a phone that is too small to read. */
+  .lab { font-size: 12px; }
   .lab-hide-m { display: none; }
-  .lab-title { left: 6%; top: 82%; font-size: 7vw !important; white-space: normal; right: 6%; }
-  .lab-rule { left: 6%; top: 89%; width: 50%; }
-  .lab-action { top: 66%; width: 88%; }
-  .lab-over { grid-template-columns: 1fr; padding: 10vh 6vw 6vh; align-items: start; }
-  .lab-media { justify-self: stretch; height: auto; width: 100%; }
-  .lab-copy h2 { font-size: 9vw; }
+  .lab-only-m { display: inline; }
+  .lab-logo { top: calc(env(safe-area-inset-top) + 12px); }
+  .lab-logo img { width: 40px; }
+  /* The two links kept go to the corners, each with a finger's room round it. */
+  .lab button.lab-nav-left, .lab a.lab-nav-left, .lab button.lab-nav-right, .lab a.lab-nav-right { position: fixed; top: calc(env(safe-area-inset-top) + 12px) !important; padding: 14px 6px; }
+  .lab .lab-nav-left { left: max(4%, env(safe-area-inset-left)) !important; }
+  .lab .lab-nav-right { left: auto !important; right: max(4%, env(safe-area-inset-right)); }
+  .lab .lab-nav-left::after, .lab .lab-nav-right::after { left: 6px; right: 6px; bottom: 10px; }
+  .lab-title { left: 6%; top: 80%; font-size: 7vw !important; white-space: normal; right: 6%; }
+  .lab-rule { left: 6%; top: 87%; width: 50%; }
+  .lab-action { top: 67%; width: 88%; }
+  .lab .lab-btn { min-height: 48px; padding: 1.1em 2.2em; font-size: 13px; }
+  .lab-list { right: 6%; bottom: calc(env(safe-area-inset-bottom) + 18px); font-size: 10px; line-height: 1.5; }
+  .lab-foot { left: 6% !important; bottom: calc(env(safe-area-inset-bottom) + 18px) !important; transform: none !important; font-size: 10px; }
+  .lab-toast { width: max-content; max-width: 88%; text-align: center; top: calc(env(safe-area-inset-top) + 76px); }
+  /* A sample opens with its reel first, as tall as leaves the words in sight, and the page under it scrolls. */
+  .lab-over { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: calc(env(safe-area-inset-top) + 64px) 6vw calc(env(safe-area-inset-bottom) + 32px); align-items: start; align-content: start; }
+  .lab-media { justify-self: center; height: auto; width: 100%; border-radius: 12px; }
+  .lab-media.tall { width: auto; height: 54vh; max-width: 100%; }
+  .lab-media.tall video { object-fit: cover; }
+  .lab-copy { gap: 1.1em; }
+  .lab-copy h2 { font-size: 8vw; }
+  .lab-copy p { font-size: 14px; line-height: 1.6; }
+  .lab-row, .lab-row .lab-btn { width: 100%; text-align: center; }
+  .lab button.lab-close { right: max(4%, env(safe-area-inset-right)); top: calc(env(safe-area-inset-top) + 8px); padding: 14px 6px; }
+  .lab button.lab-close::after { left: 6px; right: 6px; bottom: 10px; }
+  .lab-form input[type="url"], .lab-form input[type="text"] { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lab-over, .lab-toast { animation: none; }

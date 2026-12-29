@@ -276,7 +276,7 @@ export default function MatchPage() {
                 <li key={event.id} className={on ? "pick on" : "pick"}>
                   <div className="pick-main">
                     <input type="checkbox" checked={on} onChange={() => toggle(event.id)} aria-label={`Keep ${event.caption}`} />
-                    <img src={api.frameUrl(id, event.start + 2.5)} alt="" loading="lazy" />
+                    <img src={api.frameUrl(id, event.start + 2.5)} alt="" loading="lazy" onClick={() => toggle(event.id)} />
                     <div className="pick-text" onClick={() => toggle(event.id)}>
                       <strong>{event.caption}</strong>
                       <small>

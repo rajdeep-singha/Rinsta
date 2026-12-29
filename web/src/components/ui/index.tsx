@@ -4,7 +4,7 @@ export function Logo() {
   return (
     <span className="logo">
       <img src="/logo.png" alt="" width={32} height={32} />
-      Rinsta
+      <span className="logo-word">Rinsta</span>
     </span>
   );
 }
