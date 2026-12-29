@@ -17,14 +17,19 @@ const ROLES: { id: ReelRole; label: string }[] = [
 /** A reel cut the plain way. Telling the editor how to cut it changes these. */
 const PLAIN: ReelCut = {
   kinds: [], dismissals: [], drop: [], rectify: [], trim: {}, order: "match", catches: "wide", captions: "tag", fade: false, pace: "normal",
-  sound: "both",
+  sound: "both", edit: "plain",
 };
 
-/** What is written on each clip. */
+/** What is written on each clip. Only what happened: nobody's name. */
 const WORDS: { id: ReelCut["captions"]; label: string }[] = [
   { id: "tag", label: "4 / 6 / OUT" },
-  { id: "card", label: "Scorecard line" },
   { id: "none", label: "Nothing" },
+];
+
+/** How loud the cut is. */
+const EDITS: { id: ReelCut["edit"]; label: string; says: string }[] = [
+  { id: "plain", label: "Plain", says: "The cricket, with 4, 6 or OUT on it." },
+  { id: "crazy", label: "Crazy", says: "An opening card, short clips, a flash and SIX! on each ball, a replay at the end." },
 ];
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -215,11 +220,24 @@ export default function PlayerReel({
         {person ? <ReelPlanFields plan={plan} disabled={busy || asking} onChange={(next) => { setPlan(next); setHeard(null); }} /> : null}
         {person ? (
           <div className="plan-row">
+            <span>Edit</span>
+            <div className="chips" role="group" aria-label="Edit">
+              {EDITS.map((row) => (
+                <button key={row.id} type="button" className={cut.edit === row.id ? "on" : ""} aria-pressed={cut.edit === row.id} disabled={busy || asking} title={row.says} onClick={() => { setCut({ ...cut, edit: row.id }); setHeard(null); }}>
+                  {row.label}
+                </button>
+              ))}
+            </div>
+            <small className="soft">{EDITS.find((row) => row.id === cut.edit)?.says}</small>
+          </div>
+        ) : null}
+        {person ? (
+          <div className="plan-row">
             <span>On each clip</span>
             <div className="chips" role="group" aria-label="On each clip">
               {WORDS.map((row) => (
                 <button key={row.id} type="button" className={cut.captions === row.id ? "on" : ""} aria-pressed={cut.captions === row.id} disabled={busy || asking} onClick={() => { setCut({ ...cut, captions: row.id }); setHeard(null); }}>
-                  {row.label}
+                  {cut.edit === "crazy" && row.id === "tag" ? "Lines and SIX! / WICKET!" : row.label}
                 </button>
               ))}
             </div>
@@ -232,7 +250,7 @@ export default function PlayerReel({
             rows={2}
             maxLength={600}
             disabled={busy || asking}
-            placeholder="Only his wickets, the best first, cut tight, no music. Or: fix the clips, the run-up is too long"
+            placeholder="Only his wickets, the best first, cut tight, no music. Or: make it a crazy edit. Or: fix the clips, the run-up is too long"
             onChange={(event) => setWords(event.target.value)}
           />
         </label>
@@ -252,7 +270,7 @@ export default function PlayerReel({
             {extras.map((text) => (
               <span key={text} className="badge-pill plain">{text}</span>
             ))}
-            <button type="button" className="btn sm secondary" disabled={busy || asking} onClick={() => { setCut({ ...PLAIN, captions: cut.captions }); setHeard(null); }}>
+            <button type="button" className="btn sm secondary" disabled={busy || asking} onClick={() => { setCut({ ...PLAIN, captions: cut.captions, edit: cut.edit }); setHeard(null); }}>
               Cut it plain
             </button>
           </div>

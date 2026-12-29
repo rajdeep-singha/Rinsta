@@ -19,10 +19,11 @@ class ReelPlan(BaseModel):
     trim: dict[str, list[float]] = {}  # a moment's id to [seconds its start moves, seconds its end moves], later being more
     order: str = "match"         # match, best_first, best_last
     catches: str = "wide"        # wide: an outfield catch cuts to the whole picture. pitch: it stays on the pitch.
-    captions: str = "tag"        # tag: 4, 6 or OUT on each clip. card: the scorecard line. none: nothing.
+    captions: str = "tag"        # tag: 4, 6 or OUT on each clip. none: nothing. Nobody's name is written.
     fade: bool = False
     pace: str = "normal"         # normal, tight
     sound: str = "both"          # both, music, match
+    edit: str = "plain"          # plain, or crazy: an opening card, a line and a burst on each ball, a replay
 
 
 class EditAsk(BaseModel):

@@ -304,20 +304,29 @@ def _detect(project_id):
 # ---------- each ball looked at before anyone watches the clip ----------
 
 def _look_over(video, events):
-    """Show each moment's ball to the editor's model and cut its clip round the ball it sees.
+    """Show each moment to the editor's model: cut its clip round the ball it sees, and note where its stumps stand.
 
     This is the check someone would make by watching every clip: is the shot in
-    it, and does it start on the run-up. With no editor set up, or one that
-    cannot be reached, the moments keep the times the sound gave them.
+    it, does it start on the run-up, and is the batter in the middle of the
+    reel. With no editor set up, or one that cannot be reached, the moments keep
+    the times the sound gave them and are cut where things move.
     """
     from cricreel import editor
-    from cricreel.highlights import check
+    from cricreel.highlights import check, framing
     if not editor.ready():
         return None
     try:
-        return check.settle(video, events, editor.see)
+        counts = check.settle(video, events, editor.see)
     except Exception:
+        counts = None
+    try:
+        # After the ball is found, because the batter is at the crease then.
+        placed = framing.settle(video, events, editor.see)
+    except Exception:
+        placed = 0
+    if counts is None and not placed:
         return None
+    return {**(counts or {"seen": 0, "moved": 0, "unseen": 0, "failed": 0}), "placed": placed}
 
 
 def _as_event(row):
@@ -341,7 +350,7 @@ def _check_moments(project_id, ids):
     ask about then: the editor was not set up, or was busy. Returns how many were looked at.
     """
     rows = load_highlights(project_id)
-    todo = [row for row in rows if row.get("id") in ids and row.get("ball") is not None and not row.get("checked")]
+    todo = [row for row in rows if row.get("id") in ids and _unlooked(row)]
     if not todo or not files.fetch(source_path(project_id)):
         return 0
     events = [_as_event(row) for row in todo]
@@ -352,7 +361,12 @@ def _check_moments(project_id, ids):
         row.update(asdict(event))
     _write(_events_file(project_id), rows)
     _resync_clips(project_id, rows)
-    return counts["seen"] + counts["unseen"]
+    return counts["seen"] + counts["unseen"] + counts["placed"]
+
+
+def _unlooked(row):
+    """True for a moment with a ball time that the model has not looked at: for its ball, or for where its stumps stand."""
+    return row.get("ball") is not None and (not row.get("checked") or row.get("across") is None)
 
 
 def _rectify_moments(project_id, ids):
@@ -411,14 +425,33 @@ def _frame_moments(project_id, rows):
 def _crop_x(project_id, clip):
     """Where the tall cut for this clip is taken from the wide picture: 0 hard left, 0.5 the middle, 1 hard right."""
     from cricreel.highlights import framing
+    from cricreel.highlights.events import event_key
     try:
         rows = load_highlights(project_id)
         if rows:
+            # A moment whose stumps the model saw is cut round them. The rest go where things move.
+            seen = next((row for row in rows if clip.get("event_key") and event_key(row) == clip["event_key"]
+                         and row.get("across") is not None), None)
+            if seen:
+                return framing.strip_x(seen["across"], _strip_share(project_id))
             at = clip.get("shot") or (clip["start"] + clip["end"]) / 2
             return framing.steady(at, _frame_moments(project_id, rows))
         return framing.find(source_path(project_id), clip["start"], clip["end"], clip.get("shot"), _strip_share(project_id))
     except Exception:
         return 0.5  # a clip cut from the middle is better than no clip
+
+
+def _spot(project_id, clip, crop_x):
+    """Where the batter on strike is in this clip's tall picture, (across, down) as shares of it, or None when
+    nobody has looked. A crazy edit's burst opens from there."""
+    from cricreel.highlights.events import event_key
+    row = next((row for row in load_highlights(project_id)
+                if clip.get("event_key") and event_key(row) == clip["event_key"] and row.get("striker")), None)
+    if not row:
+        return None
+    share = _strip_share(project_id)
+    across = (row["striker"][0] - (1 - share) * crop_x) / share if share < 1 else row["striker"][0]
+    return min(0.85, max(0.15, across)), min(0.8, max(0.3, row["striker"][1]))
 
 
 def accept_event(project_id, event_id):
@@ -455,6 +488,13 @@ def _merge_state(project_id, clips=None):
         "scored": merged and bool(data.get("scored")) and bool(data.get("music")),
         # Seconds of end card after the last clip. No song plays under it.
         "outro": float(data.get("outro") or 0) if merged else 0.0,
+        # How the reel is cut: plain, or crazy (api/crazy.py), with the name and the side of the game its cards
+        # speak of. lead and after are the seconds a crazy reel runs before its first clip and after its last.
+        "edit": data.get("edit") or "plain",
+        "name": data.get("name") or "",
+        "role": data.get("role") or "both",
+        "lead": float(data.get("lead") or 0) if merged else 0.0,
+        "after": float(data.get("after") or 0) if merged else 0.0,
     }
 
 
@@ -518,7 +558,7 @@ def load(project_id):
     data["merge_ids"] = merge["clip_ids"]
     data["merged"] = merge["merged"]
     data["reel"] = merge["layout"] if merge["merged"] else []
-    data["reel_seconds"] = round(sum(row["seconds"] for row in data["reel"]), 3)
+    data["reel_seconds"] = round(merge["lead"] + sum(row["seconds"] for row in data["reel"]) + merge["after"], 3)
     data["music"] = merge["music"]
     data["scored"] = merge["scored"]
     return data
@@ -809,15 +849,26 @@ def _export_clip(project_id, clip_id):
         from cricreel.highlights.plan import TAG_AFTER
         if clip["start"] < clip["shot"] + TAG_AFTER < clip["end"]:
             caption_at = clip["shot"] + TAG_AFTER - clip["start"]
-    media.export_vertical(
-        source_path(project_id), dest, clip["start"], clip["end"], x=crop_x, wide_at=wide_at, caption_at=caption_at,
-        caption=clip.get("caption") or "",
-        caption_position=clip.get("caption_position") or "bottom",
-        caption_style=clip.get("caption_style") or "classic",
-        person=clip.get("person") or "",
-        effect=clip.get("effect") or "none",
-        song=song if has_song else None,
-    )
+    wild = clip.get("crazy")
+    if wild and not (clip.get("caption") or "").strip():
+        # A crazy edit's clip: its line, its word and its burst, and nothing else written. A caption someone
+        # typed on it since is theirs, and the clip is cut plain with it.
+        from api import crazy
+        crazy.export_clip(
+            source_path(project_id), dest, clip["start"], clip["end"], shot=clip.get("shot"), x=crop_x,
+            spot=_spot(project_id, clip, crop_x), hook=wild.get("hook") or "", word=wild.get("word") or "",
+            tint=wild.get("tint") or "gold", seed=int(clip_id[:6], 16) if SAFE.match(clip_id) and len(clip_id) >= 6 else 0,
+        )
+    else:
+        media.export_vertical(
+            source_path(project_id), dest, clip["start"], clip["end"], x=crop_x, wide_at=wide_at, caption_at=caption_at,
+            caption=clip.get("caption") or "",
+            caption_position=clip.get("caption_position") or "bottom",
+            caption_style=clip.get("caption_style") or "classic",
+            person=clip.get("person") or "",
+            effect=clip.get("effect") or "none",
+            song=song if has_song else None,
+        )
     text = clip["caption"] or clip.get("label") or clip["person"] or "clip"
     caption.write_text(text + "\n")
     files.publish(dest, "video/mp4")
@@ -882,15 +933,20 @@ def _export_merge(project_id):
     for clip_id in clip_ids:
         clip = get_clip(project_id, clip_id)
         export_file = folder_for(project_id) / "exports" / f"{clip_id}.mp4"
-        # A clip cut before the cut followed the cricket has no crop_x: it is cut again.
-        if not clip.get("exported") or "crop_x" not in clip or not files.fetch(export_file):
+        # A clip cut before the cut followed the cricket has no crop_x, and one cut before its stumps were
+        # seen has the wrong one: either is cut again.
+        if (not clip.get("exported") or "crop_x" not in clip or not files.fetch(export_file)
+                or (clip.get("event_key") and clip["crop_x"] != _crop_x(project_id, clip))):
             _export_clip(project_id, clip_id)
         paths.append(export_file)
     dest = folder_for(project_id) / "exports" / "merge.mp4"
     outro = media.OUTRO_SECONDS if config.END_CARD else 0.0
-    media.merge_vertical(paths, dest, outro=config.END_CARD)
+    was = _merge_state(project_id, load(project_id)["clips"])
+    before, after = _crazy_extras(project_id, clip_ids, was) if was["edit"] == "crazy" else ([], [])
+    media.merge_vertical([*before, *paths, *after], dest, outro=config.END_CARD)
     files.publish(dest, "video/mp4")
-    layout = _layout(project_id, clip_ids, paths)
+    lead = sum(media.probe(path)["duration"] for path in before)
+    layout = _layout(project_id, clip_ids, paths, lead)
     with LOCK:
         old = _merge_state(project_id, load(project_id)["clips"])
         music = old["music"]
@@ -901,7 +957,8 @@ def _export_merge(project_id):
                 music["offset"] = round(music["offset"] + was - now, 3)
         _write(_merge_file(project_id), {
             "clip_ids": clip_ids, "merged": True, "layout": layout, "music": music, "scored": False,
-            "outro": outro,
+            "outro": outro, "edit": old["edit"], "name": old["name"], "role": old["role"],
+            "lead": round(lead, 3), "after": round(sum(media.probe(path)["duration"] for path in after), 3),
         })
     if music:
         try:
@@ -909,6 +966,63 @@ def _export_merge(project_id):
         except Exception:
             pass  # the reel is built; the music can be laid again from the page
     return True
+
+
+def _crazy_extras(project_id, clip_ids, state):
+    """What a crazy reel has round its clips: ([the opening card], [the best balls again, the card that asks for a rating]).
+
+    Each is a short video in the exports folder, made again with the reel. One that cannot be made is left out:
+    the reel is still the clips.
+    """
+    import tempfile
+    from api import crazy
+    from cricreel.highlights import plan as plans
+    from cricreel.highlights.events import event_key
+    exports = folder_for(project_id) / "exports"
+    by_key = {}
+    for row in load_highlights(project_id):
+        by_key.setdefault(event_key(row), row)
+    clips = [get_clip(project_id, clip_id) for clip_id in clip_ids]
+    # Each clip with its moment as the clip has it now: someone may have trimmed it since.
+    shown = [(clip, {**by_key[clip["event_key"]], "start": clip["start"], "end": clip["end"], "ball": clip.get("shot")})
+             for clip in clips if clip.get("event_key") in by_key and clip.get("shot") is not None]
+    rows = [row for _, row in shown]
+    clip_of = {row["id"]: clip for clip, row in shown}
+    work = Path(tempfile.mkdtemp(prefix="cricreel-crazy-"))
+    before, after = [], []
+    try:
+        timed = [row for row in rows if row["start"] < row["ball"] < row["end"]]
+        if timed:
+            try:
+                numeral, tint = plans.numeral(rows)
+                # The opening card freezes the first ball of the kind its numeral names.
+                kind = {"6": "six", "4": "four", "OUT": "wicket"}.get(numeral)
+                row = next((row for row in timed if row.get("kind") == kind), timed[0])
+                clip = clip_of[row["id"]]
+                x = clip.get("crop_x", 0.5)
+                pngs = crazy.intro_pngs(crazy.still(source_path(project_id), row["ball"] + 0.12), x, _spot(project_id, clip, x),
+                                        numeral, tint, state["name"], work)
+                before.append(crazy.card_video(pngs, plans.INTRO, exports / "intro.mp4"))
+            except Exception:
+                pass
+        for index, row in enumerate(plans.replays(rows)):
+            try:
+                clip = clip_of[row["id"]]
+                x = clip.get("crop_x", 0.5)
+                after.append(crazy.export_clip(
+                    source_path(project_id), exports / f"replay_{index + 1}.mp4", row["ball"] - plans.REPLAY[0],
+                    row["ball"] + plans.REPLAY[1], shot=row["ball"], x=x, spot=_spot(project_id, clip, x),
+                    hook=plans.REPLAY_HOOK, tint=plans.TINTS[(index + 1) % len(plans.TINTS)], zoom=1.25, seed=index + 1))
+            except Exception:
+                pass
+        try:
+            pngs = crazy.rate_pngs(plans.ASKS.get(state["role"], plans.ASKS["both"]), work)
+            after.append(crazy.card_video(pngs, plans.RATE, exports / "rate.mp4", push=0))
+        except Exception:
+            pass
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return before, after
 
 
 # ---------- the reel's shape, and the song under it ----------
@@ -920,14 +1034,14 @@ def _shot_at(layout, clip_id):
     return None
 
 
-def _layout(project_id, clip_ids, paths):
-    """Where each clip begins in the reel, and where in the reel its ball is played."""
+def _layout(project_id, clip_ids, paths, lead=0.0):
+    """Where each clip begins in the reel, and where in the reel its ball is played. lead is what plays before the first."""
     from cricreel.highlights.events import ball_time, event_key
     by_key = {}
     for row in _read(_events_file(project_id), []):
         by_key.setdefault(event_key(row), row)
     clips = {clip["id"]: clip for clip in load(project_id)["clips"]}
-    out, at = [], 0.0
+    out, at = [], lead
     for clip_id, path in zip(clip_ids, paths):
         clip = clips[clip_id]
         seconds = media.probe(path)["duration"]
@@ -1105,7 +1219,7 @@ def _auto_reel(project_id):
         rows = _plan_rows(project_id, plan)
         if not rows:
             raise ValueError(f"No moments were found for {plan.get('player') or 'that player'}.")
-        if any(row.get("ball") is not None and not row.get("checked") for row in rows):
+        if any(_unlooked(row) for row in rows):
             _auto_note(project_id, step="checking")
             try:
                 if _check_moments(project_id, {row["id"] for row in rows}):
@@ -1120,12 +1234,17 @@ def _auto_reel(project_id):
             _rectify_moments(project_id, again)
             rows = _plan_rows(project_id, plan) or rows
             _auto_note(project_id, step="cutting")
-        clip_ids = []
+        clip_ids, wild = [], plans.crazy(plan, rows)
         for row in rows:
             clip = accept_event(project_id, row["id"])
-            _dress(project_id, clip["id"], plans.look(plan, row))
+            _dress(project_id, clip["id"], plans.look(plan, row), wild.get(row["id"]))
             clip_ids.append(clip["id"])
         save_merge_order(project_id, clip_ids)
+        with LOCK:
+            # How this reel is cut stays with it, so rebuilding it after a change by hand cuts it the same way.
+            state = _merge_state(project_id, load(project_id)["clips"])
+            state.update(edit=plan["edit"], name=plans.first_name(plan["player"]), role=plan["role"])
+            _write(_merge_file(project_id), state)
         _export_merge(project_id)
         if plan["song"] and plan["sound"] != "match":
             _auto_note(project_id, step="music")
@@ -1138,8 +1257,9 @@ def _auto_reel(project_id):
     return True
 
 
-def _dress(project_id, clip_id, look):
-    """Cut a moment's clip the way the plan asks. look is cricreel.highlights.plan.look for it.
+def _dress(project_id, clip_id, look, wild=None):
+    """Cut a moment's clip the way the plan asks. look is cricreel.highlights.plan.look for it, and wild what a
+    crazy edit puts on it (cricreel.highlights.plan.crazy), or None for a plain one.
 
     A clip someone re-timed by hand keeps its times, and a caption someone typed stays theirs.
     """
@@ -1152,6 +1272,7 @@ def _dress(project_id, clip_id, look):
             if clip.get("auto"):
                 clip["start"], clip["end"] = look["start"], look["end"]
             clip["wide_from"], clip["effect"] = look["wide_from"], look["effect"]
+            clip["crazy"] = dict(wild) if wild else None
             if not clip.get("caption") or clip.get("caption_auto"):  # none, or one a plan wrote: this plan's to set
                 if look["words"]:
                     clip["caption"], clip["caption_auto"] = look["caption"], look["words"]

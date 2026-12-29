@@ -15,14 +15,17 @@ cut round the frame it names by the rule every clip is cut by.
 
 The model is the Cursor agent when CURSOR_API_KEY is set, Claude when
 ANTHROPIC_API_KEY is. With neither, there is no editor and the page says so.
+On a desk that has Claude Code signed in, CRICREEL_EDITOR=claude-code asks that
+instead of either key, so trying things out costs nothing on a paid key.
 """
 import base64
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 
-from cricreel import config
+from cricreel import config, run
 from cricreel.highlights import plan as plans
 
 WORDS = 600       # the longest request read
@@ -34,13 +37,26 @@ class NoEditor(ValueError):
     """The editor cannot be asked: no key, the model's library is missing, or the call failed."""
 
 
+CODE = "claude-code"   # CRICREEL_EDITOR: ask the Claude Code signed in on this machine, whatever keys are set
+CODE_SECONDS = 300     # one answer is given up on after this long
+
+
+def _code():
+    """Where Claude Code is on this machine, when it is the editor asked for and it is installed."""
+    return shutil.which("claude", path=run.tool_env().get("PATH")) if config.EDITOR == CODE else None
+
+
 def ready():
     """Whether there is a model to ask."""
+    if config.EDITOR == CODE:
+        return bool(_code())
     return bool(config.CURSOR_API_KEY or config.ANTHROPIC_API_KEY)
 
 
 def ask(prompt, picture=None):
     """One text answer from the model. picture is a JPEG, as bytes, for it to look at."""
+    if config.EDITOR == CODE:
+        return _ask_code(prompt, picture)
     if config.CURSOR_API_KEY:
         return _ask_cursor(prompt, picture)
     if config.ANTHROPIC_API_KEY:
@@ -51,6 +67,43 @@ def ask(prompt, picture=None):
 def see(prompt, picture):
     """What the model says about a picture: cricreel.highlights.check shows it a moment's frames."""
     return ask(prompt, picture)
+
+
+def _ask_code(prompt, picture=None):
+    """Ask the Claude Code on this machine, once, with no tools and none of the desk's own settings."""
+    program = _code()
+    if not program:
+        raise NoEditor("Claude Code is not installed here. Install it, or take CRICREEL_EDITOR out of .env.")
+    content = [{"type": "text", "text": prompt}]
+    if picture is not None:
+        content.insert(0, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                       "data": base64.b64encode(picture).decode("ascii")}})
+    cmd = [program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+           "--tools", "", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+           "--system-prompt", "You answer one question, exactly in the form it asks for. You have no tools."]
+    if config.CODE_MODEL:
+        cmd += ["--model", config.CODE_MODEL]
+    cwd = tempfile.mkdtemp(prefix="cricreel-editor-")  # an empty folder: it has no files to read
+    try:
+        proc = subprocess.run(cmd, input=json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n",
+                              capture_output=True, text=True, cwd=cwd, timeout=CODE_SECONDS, env=run.tool_env())
+    except subprocess.TimeoutExpired:
+        raise NoEditor("The editor took too long. Try again.")
+    except OSError:
+        raise NoEditor("Claude Code could not be started here.")
+    finally:
+        shutil.rmtree(cwd, ignore_errors=True)
+    text = ""
+    for line in proc.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") == "result" and not row.get("is_error"):
+            text = str(row.get("result") or "")
+    if not text.strip():
+        raise NoEditor("The editor gave no answer. Is Claude Code signed in on this machine?")
+    return text
 
 
 def _ask_cursor(prompt, picture=None):
@@ -147,8 +200,10 @@ The options, each with the only values it may have:
 - "order": match (as they were played), best_first, best_last (building to the best).
 - "catches": wide (after the ball, a catch in the outfield is shown in the whole picture, so the fielder is seen) or
   pitch (the picture stays on the pitch).
-- "captions": tag (4, 6 or OUT comes up on each clip, in a badge, and nothing else), card (the scorecard's line:
-  who was out, how, and the bowler), none (nothing is written).
+- "captions": tag (4, 6 or OUT comes up on each clip, and nothing else), none (nothing is written).
+- "edit": plain, or crazy: cut loud, for someone scrolling. An opening card, short clips with a line across the top,
+  a flash, a burst and a word such as SIX! as the bat meets the ball, the best balls again at the end, and a card
+  asking for a rating. Use it when they ask for a crazy, hype, viral, flashy, loud or high-energy edit, or effects.
 - "fade": true or false. Each clip fades in and out.
 - "pace": normal, or tight (less before and after each ball).
 - "sound": both (match sound and the song), music (the song only), match (no song).
@@ -172,9 +227,9 @@ What they said:
 Answer with one JSON object and nothing else:
 {{"plan": {{only the options that change, with their new values}}, "cannot": ["one short plain sentence for each thing
 they asked that these options cannot do"]}}
-Leave an option out to keep it as it is. If they ask for something no option does, such as text of their own, zooming,
-a filter, a slow motion replay, or following a fielder who is out of the picture, say so in "cannot" and change
-nothing for it. Put nothing
+Leave an option out to keep it as it is. If they ask for something no option does, such as text of their own, a
+player's name or the scorecard's line on the clips, a filter, a slow motion replay, or following a fielder who is out
+of the picture, say so in "cannot" and change nothing for it. Put nothing
 in "cannot" about what you did do."""
 
 

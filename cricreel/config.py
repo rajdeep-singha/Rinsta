@@ -64,6 +64,11 @@ EDITOR_MODEL = _get("EDITOR_MODEL", "claude-opus-5-6")
 CHECK_MODEL = _get("CHECK_MODEL", "claude-opus-5-6")
 ANTHROPIC_API_KEY = _get("ANTHROPIC_API_KEY")
 CLAUDE_MODEL = _get("CLAUDE_MODEL", "claude-opus-5-6")
+# "claude-code" asks the Claude Code signed in on this machine, whatever keys are set: for trying things out on a
+# desk without spending on a key. Anything else, or nothing, is the keys above. CLAUDE_CODE_MODEL is the model it is
+# asked for; empty is the one Claude Code uses there.
+EDITOR = _get("CRICREEL_EDITOR").lower()
+CODE_MODEL = _get("CLAUDE_CODE_MODEL")
 
 # Where files are kept: "local" is the workspaces folder, "r2" is a Cloudflare R2 bucket.
 STORE = _get("STORE", "local")

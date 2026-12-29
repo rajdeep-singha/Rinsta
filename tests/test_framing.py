@@ -145,3 +145,125 @@ def test_a_clip_is_still_cut_when_the_looking_fails(desk, monkeypatch):
     clip = store.accept_event(pid, "asha-six")
     store._export_clip(pid, clip["id"])
     assert store.get_clip(pid, clip["id"])["crop_x"] == 0.5 and store.get_clip(pid, clip["id"])["exported"]
+
+
+# ---------- the stumps, as the editor's model sees them ----------
+
+from cricreel.highlights.events import Event  # noqa: E402
+
+
+def _event(t, ball=None):
+    return Event(kind="six", t=t, start=t - 16, end=t - 8, over="1.1", runs=6, wickets=0, player="Khan", player_runs=6,
+                 bowler="", detail="", d_runs=6, motion=20.0, ball=t - 12 if ball is None else ball)
+
+
+def test_the_answer_is_columns_and_they_become_shares_of_the_picture():
+    assert framing.read('{"near": 13, "far": 13, "striker": [12, "E"]}') == (0.625, (0.575, 0.375))
+    assert framing.read('Here:\n```json\n{"near": 10.5, "far": 11.5, "striker": null}\n```') == (0.525, None)
+    assert framing.read('{"near": null, "far": 11, "striker": [11, "g"]}') == (0.525, (0.525, 0.542))
+    assert framing.read('{"near": null, "far": null, "striker": [3, "Z"]}') == (None, None)     # nothing it could see
+    assert framing.read('{"near": 40, "far": true, "striker": [99, "A"]}') == (None, None)      # nor a column not on the frame
+    for bad in ("column 13", "", "[13, 13]"):
+        with pytest.raises(ValueError):
+            framing.read(bad)
+    assert f"{framing.COLS} columns" in framing.brief() and '"striker"' in framing.brief()
+
+
+def test_the_cut_is_centred_on_the_stumps_and_leans_to_the_batter():
+    assert framing.centre(0.625) == 0.625
+    assert framing.centre(0.5, (0.6, 0.5)) == 0.535                    # a third of the way to a batter a step off the stumps
+    assert framing.centre(0.5, (0.1, 0.5)) == 0.5                      # someone that far away is not the batter
+    # a strip a third of the picture wide, with its middle on the stumps
+    assert framing.strip_x(0.5, SHARE) == 0.5
+    x = framing.strip_x(0.625, SHARE)
+    assert abs((1 - SHARE) * x + SHARE / 2 - 0.625) < 0.001
+    assert framing.strip_x(0.05, SHARE) == 0.0 and framing.strip_x(0.99, SHARE) == 1.0 and framing.strip_x(0.3, 1.0) == 0.5
+
+
+def test_each_moment_is_cut_where_its_own_stumps_are_and_a_lone_odd_answer_is_looked_at_again(monkeypatch):
+    monkeypatch.setattr(framing, "still", lambda video, t, width=0: b"%.2f" % t)
+    monkeypatch.setattr(framing, "ruled", lambda picture: picture)
+    # the camera is turned for two overs: the stumps move from column 11 to 13 and back
+    stands = {100: 11, 200: 11, 300: 13, 400: 13, 500: 11, 600: 11, 700: 11}
+    asked = []
+
+    def see(words, picture):
+        at = float(picture)
+        asked.append(at)
+        column = stands[round(at + 12, -2)]
+        if round(at + 12) == 600:
+            column = 4                                                 # one mistake, on the first look only
+        return '{"near": %s, "far": %s, "striker": [%s, "G"]}' % (column, column, column)
+
+    events = [_event(t) for t in stands]
+    assert framing.settle("match.mp4", events, see, workers=1) == 7
+    assert [event.across for event in events] == [0.525, 0.525, 0.625, 0.625, 0.525, 0.525, 0.525]
+    assert events[2].striker == [0.625, 0.542]
+    assert sorted(asked)[-3:] == [600 - 12 - framing.EARLIER, 600 - 12, 700 - 12]   # only the odd one was looked at twice
+    assert framing.settle("match.mp4", events, see, workers=1) == 0   # and nothing is looked at twice over
+
+    # a camera turned for one ball alone is believed when the second look agrees
+    turned = [_event(t) for t in (100, 200, 300)]
+    answer = lambda words, picture: '{"near": %s, "far": null, "striker": null}' % (15 if 180 < float(picture) < 190 else 11)
+    framing.settle("match.mp4", turned, answer, workers=1)
+    assert [event.across for event in turned] == [0.525, 0.725, 0.525]
+
+    # one the model cannot be asked about, or cannot see the stumps of, is left for the movement to place
+    def broken(words, picture):
+        raise RuntimeError("busy")
+    lost, blind, untimed = _event(100), _event(200), _event(300)
+    untimed.ball = None
+    assert framing.settle("match.mp4", [lost, untimed], broken, workers=1) == 0
+    assert framing.settle("match.mp4", [blind], lambda words, picture: '{"near": null, "far": null}', workers=1) == 0
+    assert lost.across is None and blind.across is None and untimed.across is None
+
+
+def test_a_ruled_frame_is_the_frame_with_a_margin_for_its_numbers():
+    from io import BytesIO
+    from PIL import Image
+    data = BytesIO()
+    Image.new("RGB", (640, 360), (40, 90, 40)).save(data, "JPEG")
+    out = Image.open(BytesIO(framing.ruled(data.getvalue())))
+    assert out.size == (640 + 2 * framing.RULE, 360 + 2 * framing.RULE)
+    assert out.getpixel((2, 2)) == (0, 0, 0) and out.getpixel((framing.RULE + 17, framing.RULE + 17))[1] > 60
+
+
+def test_a_clip_of_a_moment_whose_stumps_were_seen_is_cut_round_them(desk, monkeypatch):
+    rows = [{**row, "across": 0.7, "striker": [0.72, 0.5]} if row["id"] == "asha-six" else row for row in FOUND]
+    pid = _match(desk, rows)
+    monkeypatch.setattr(framing, "find", lambda video, start, end, shot=None, share=1: 0.2)   # what the movement says
+    seen, unseen = store.accept_event(pid, "asha-six"), store.accept_event(pid, "dev-out")
+    share = store._strip_share(pid)
+    assert store._crop_x(pid, seen) == framing.strip_x(0.7, share) and store._crop_x(pid, unseen) == 0.2
+    across, down = store._spot(pid, seen, store._crop_x(pid, seen))
+    assert abs(across - (0.5 + 0.02 / share)) < 0.01 and down == 0.5    # the batter, a little right of the middle of the reel
+    assert store._spot(pid, unseen, 0.2) is None
+
+    # a clip cut before its stumps were seen is cut again for the next reel, where they are
+    store._export_clip(pid, unseen["id"])
+    store.save_merge_order(pid, [unseen["id"]])
+    store._export_merge(pid)
+    assert store.get_clip(pid, unseen["id"])["crop_x"] == 0.2
+    found = store._read(store._events_file(pid), [])
+    for row in found:
+        if row["id"] == "dev-out":
+            row["across"] = 0.4
+    store._write(store._events_file(pid), found)
+    store._export_merge(pid)
+    assert store.get_clip(pid, unseen["id"])["crop_x"] == framing.strip_x(0.4, share)
+
+
+def test_a_moment_nobody_has_looked_at_is_looked_at_when_its_reel_is_made(desk, monkeypatch):
+    from api import main
+    from api.schemas import ReelPlan
+    from cricreel import editor
+    from cricreel.highlights import check
+    pid = _match(desk)
+    monkeypatch.setattr(editor, "ready", lambda: True)
+    monkeypatch.setattr(check, "settle", lambda video, events, see, workers=0: {"seen": 0, "moved": 0, "unseen": 0, "failed": 0})
+    monkeypatch.setattr(editor, "see", lambda words, picture: '{"near": 14, "far": 14, "striker": [14, "F"]}')
+    reel = main.make_reel(pid, ReelPlan(player="Asha", role="both"))
+    assert reel["auto"]["status"] == "done"
+    rows = {row["id"]: row for row in store.load_highlights(pid)}
+    assert rows["asha-six"]["across"] == 0.675 and rows["dev-out"]["across"] == 0.675 and rows["asha-out"].get("across") is None
+    assert all(clip["crop_x"] == framing.strip_x(0.675, store._strip_share(pid)) for clip in store._read(store._clips_file(pid), []))

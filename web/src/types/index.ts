@@ -66,10 +66,12 @@ export type ReelCut = {
   trim: Record<string, [number, number]>; // a moment's id to seconds its start and its end move, later being more
   order: "match" | "best_first" | "best_last";
   catches: "wide" | "pitch"; // wide: an outfield catch cuts to the whole picture, to show the fielder
-  captions: "tag" | "card" | "none"; // tag: 4, 6 or OUT on each clip. card: the scorecard's line.
+  captions: "tag" | "none"; // tag: 4, 6 or OUT on each clip. Nobody's name is written.
   fade: boolean;
   pace: "normal" | "tight";
   sound: "both" | "music" | "match";
+  /** crazy: an opening card, a line across each clip, a flash and a burst on each ball, the best again at the end. */
+  edit: "plain" | "crazy";
 };
 
 /** A player's reel, made in one go. seconds is how long it may be, 0 for every moment; song is one from the library, or "". */

@@ -97,6 +97,10 @@ class Event:
     # run-up. unseen: looked for, not found. "": not looked at
     checked: str = ""
     runup: float | None = None  # when the bowler was seen to set off for this ball, from a close look
+    # Where across the picture the tall cut for this moment is centred, 0 to 1: on its stumps, as the editor's model
+    # saw them (cricreel.highlights.framing). None until it has looked; the cut then goes where things move.
+    across: float | None = None
+    striker: list | None = None  # where the batter on strike stood in the picture, [across, down], when it was seen
 
 
 def event_key(event):
