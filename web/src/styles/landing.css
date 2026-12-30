@@ -1,0 +1,129 @@
+/* The landing page, in the clipping app's shape: one drawn frame that fits the window, then panels under it.
+   The frame is 1440 by 1080 and everything in it is placed in those units, so it looks the same at any size. */
+.lp { background: var(--bg); color: var(--ink); }
+.lp a { -webkit-tap-highlight-color: transparent; }
+.lp-hero {
+  --u: min(calc(100vw / 1440), calc(100dvh / 1080));
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-family: Inter, "Plus Jakarta Sans", sans-serif;
+}
+.lp-frame { position: relative; width: calc(var(--u) * 1440); height: calc(var(--u) * 1080); overflow: hidden; }
+
+.lp-bar { position: absolute; z-index: 5; top: calc(var(--u) * 28); left: calc(var(--u) * 36); right: calc(var(--u) * 36); display: flex; align-items: center; gap: calc(var(--u) * 28); }
+.lp-logo { display: inline-flex; align-items: center; gap: calc(var(--u) * 10); color: var(--ink); font-family: "Plus Jakarta Sans", sans-serif; font-size: calc(var(--u) * 17); font-weight: 800; letter-spacing: -0.02em; text-decoration: none; }
+.lp-logo img { width: calc(var(--u) * 32); height: calc(var(--u) * 32); border-radius: 50%; }
+html.dark .lp-logo img { box-shadow: 0 0 0 1px var(--line); }
+.lp-nav { margin-left: auto; display: flex; align-items: center; gap: calc(var(--u) * 28); color: var(--mid); font-size: calc(var(--u) * 16); font-weight: 500; }
+.lp-nav a { color: inherit; text-decoration: none; }
+.lp-nav a:hover { color: var(--accent); }
+/* index.css dresses every button as the desk's: this one is only a mark. */
+button.lp-mode { display: grid; place-items: center; flex: none; width: calc(var(--u) * 36); height: calc(var(--u) * 36); padding: 0; border: 0; border-radius: 50%; background: none; color: var(--mid); box-shadow: none; }
+button.lp-mode:hover:not(:disabled) { background: var(--mint); color: var(--accent); transform: none; box-shadow: none; }
+.lp-mode svg { width: calc(var(--u) * 20); height: calc(var(--u) * 20); }
+.lp-go { height: calc(var(--u) * 40); padding: 0 calc(var(--u) * 16); display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: calc(var(--u) * 15); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.lp-go:hover, .lp-cta a:hover { background: var(--accent-2); }
+
+.lp-badge, .lp-headline, .lp-sub, .lp-note, .lp-cta-slot { position: absolute; z-index: 5; }
+.lp-badge { left: 0; right: 0; top: calc(var(--u) * 118); width: max-content; height: calc(var(--u) * 37); margin: 0 auto; padding: 0 calc(var(--u) * 16); display: grid; place-items: center; border-radius: 999px; background: var(--mint); color: var(--accent); font-size: calc(var(--u) * 16); font-weight: 500; }
+.lp-headline { left: calc(var(--u) * 48); right: calc(var(--u) * 48); top: calc(var(--u) * 176); margin: 0; text-align: center; font-family: "Inter Tight", Inter, sans-serif; font-weight: 700; font-size: calc(var(--u) * 58); line-height: calc(var(--u) * 64); letter-spacing: -0.035em; }
+.lp-line { display: block; overflow: hidden; }
+.lp-line span { display: block; }
+.lp-line-b { letter-spacing: -0.022em; }
+.lp-sub { left: 0; right: 0; top: calc(var(--u) * 330); width: min(92%, calc(var(--u) * 760)); margin: 0 auto; text-align: center; color: var(--mid); font-size: calc(var(--u) * 20); line-height: calc(var(--u) * 30); }
+
+/* The notes in the margin, as if written on by hand, and the strokes that point from them. */
+.lp-note { margin: 0; color: var(--accent); font-family: Caveat, cursive; font-weight: 600; line-height: 0.95; }
+.lp-note-a { left: calc(var(--u) * 1212); top: calc(var(--u) * 300); font-size: calc(var(--u) * 36); transform: rotate(16deg); }
+.lp-note-b { left: calc(var(--u) * 420); top: calc(var(--u) * 948); font-size: calc(var(--u) * 34); transform: rotate(-24deg); }
+.lp-doodles { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; overflow: visible; }
+.lp-draw { fill: none; stroke: var(--accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+
+.lp-stage { position: absolute; inset: 0; z-index: 1; overflow: hidden; }
+.lp-hit { position: absolute; z-index: 4; left: 0; right: 0; top: calc(var(--u) * 490); height: calc(var(--u) * 400); cursor: grab; touch-action: pan-y; }
+.lp-hit.grabbing { cursor: grabbing; }
+.lp-card { position: absolute; overflow: hidden; background: var(--mint) center / cover no-repeat; pointer-events: none; }
+.lp-card video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.45s ease; }
+.lp-card.ready video { opacity: 1; }
+.lp-play { position: absolute; display: grid; place-items: center; border-radius: 50%; background: rgba(255, 255, 255, 0.38); backdrop-filter: blur(8px); }
+.lp-play i { display: block; width: 0; height: 0; margin-left: 2px; border-style: solid; border-width: 5px 0 5px 8px; border-color: transparent transparent transparent white; }
+
+.lp-cta-slot { left: 0; right: 0; top: calc(var(--u) * 901); display: flex; justify-content: center; }
+.lp-cta { height: calc(var(--u) * 74); padding: 0 calc(var(--u) * 8); display: grid; place-items: center; border: 1.5px dashed var(--accent); border-radius: 999px; }
+.lp-cta a { height: calc(var(--u) * 58); padding: 0 calc(var(--u) * 22); display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-size: calc(var(--u) * 16); font-weight: 500; white-space: nowrap; }
+
+/* ---------- under the frame ---------- */
+.lp-section { max-width: 72rem; margin: 0 auto; padding: 64px 20px; scroll-margin-top: 24px; }
+.lp-section.tight { padding-top: 16px; }
+.lp-section.last { padding-bottom: 80px; }
+.lp-head { max-width: 42rem; margin: 0 auto 40px; text-align: center; }
+.lp-eyebrow { margin: 0; color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+.lp h2 { margin: 8px 0 0; font-size: clamp(30px, 3.2vw, 36px); font-weight: 800; letter-spacing: -0.025em; line-height: 1.15; }
+.lp-head > p:last-child { margin: 12px 0 0; color: var(--mid); }
+.lp-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.lp-box { padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
+.lp-box h3, .lp-step h3 { margin: 0; font-size: 18px; font-weight: 700; }
+.lp-box p, .lp-step p { margin: 8px 0 0; color: var(--mid); font-size: 14px; line-height: 1.6; }
+.lp-box ul { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.lp-box li { display: flex; gap: 8px; }
+.lp-box li span:first-child { color: var(--accent); }
+.lp-row { display: flex; gap: 16px; }
+.lp-row h3 { font-size: 16px; }
+.lp-row p { margin-top: 4px; }
+.lp-num { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--mint); color: var(--accent); font-size: 14px; font-weight: 700; }
+.lp-steps { padding: 24px; border: 1px solid var(--line); border-radius: 24px; background: color-mix(in srgb, var(--surface) 70%, transparent); box-shadow: var(--shadow); }
+.lp-steps h2 { font-size: 30px; }
+.lp-steps .lp-grid { margin-top: 32px; }
+.lp-step { padding: 20px; border: 1px solid var(--mint); border-radius: 16px; background: var(--surface); }
+.lp-step h3 { margin-top: 16px; font-size: 16px; }
+.lp-step p { margin-top: 4px; }
+.lp-aside { margin: 24px 0 0; padding: 12px 16px; border-radius: 12px; background: color-mix(in srgb, var(--mint) 70%, transparent); font-size: 14px; line-height: 1.6; }
+.lp-close { padding: 48px 24px; border-radius: 24px; background: var(--accent); color: var(--accent-ink); text-align: center; }
+.lp-close p { max-width: 32rem; margin: 12px auto 0; opacity: 0.8; }
+.lp-close a { display: inline-flex; align-items: center; min-height: 44px; margin-top: 28px; padding: 0 20px; border-radius: 999px; background: var(--bg); color: var(--accent); font-size: 14px; font-weight: 600; text-decoration: none; }
+.lp-foot { border-top: 1px solid var(--line); }
+.lp-foot > div { max-width: 72rem; margin: 0 auto; padding: 28px 20px calc(28px + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; color: var(--mid); font-size: 14px; }
+@media (min-width: 640px) {
+  .lp-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-steps { padding: 40px; }
+  .lp-close { padding: 48px 40px; }
+}
+@media (min-width: 768px) {
+  .lp-steps .lp-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .lp-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* ---------- on a phone ---------- */
+/* The frame is not drawn to scale: its parts run down the page one after another, and the strip is a band of its own. */
+@media (max-width: 820px) {
+  .lp-hero { display: block; overflow: visible; }
+  .lp-frame { width: 100%; height: auto; min-height: 100dvh; overflow: hidden; display: flex; flex-direction: column; padding: calc(16px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 84px max(16px, env(safe-area-inset-left)); }
+  .lp-bar { position: static; width: 100%; gap: 10px; }
+  .lp-badge, .lp-headline, .lp-sub, .lp-cta-slot { position: static; }
+  .lp-nav, .lp-note-a, .lp-doodles { display: none; }
+  .lp-logo { gap: 10px; font-size: 17px; }
+  .lp-logo img { width: 32px; height: 32px; }
+  button.lp-mode { width: 40px; height: 40px; margin-left: auto; }
+  .lp-mode svg { width: 20px; height: 20px; }
+  .lp-go { height: 40px; padding: 0 16px; font-size: 15px; }
+  .lp-badge { max-width: 100%; height: 34px; margin: 28px auto 0; padding: 0 14px; font-size: 13px; }
+  .lp-headline { margin-top: 16px; font-size: clamp(30px, 8.2vw, 56px); line-height: 1.02; }
+  .lp-line span { text-wrap: balance; }
+  .lp-sub { width: auto; max-width: 36rem; margin: 14px auto 0; font-size: 16px; line-height: 1.45; }
+  .lp-stage { position: relative; inset: auto; flex: none; height: 250px; margin: 18px -16px 8px; }
+  .lp-hit { top: 0; height: 100%; }
+  .lp-cta-slot { margin-top: 10px; }
+  .lp-cta { height: 74px; padding: 0 8px; }
+  .lp-cta a { height: 58px; padding: 0 22px; font-size: 16px; }
+  /* The note has a band of its own under the button, so on a short phone it is not written over it. */
+  .lp-note-b { left: 18px; top: auto; bottom: 30px; font-size: 28px; }
+  .lp-section { padding: 48px 16px; }
+  .lp-section.tight { padding-top: 0; }
+  .lp-head { margin-bottom: 28px; }
+  .lp-box, .lp-steps { padding: 20px; }
+  .lp-close a { min-height: 48px; padding: 0 24px; font-size: 15px; }
+}

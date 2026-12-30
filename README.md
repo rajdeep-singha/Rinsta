@@ -219,7 +219,7 @@ With no editor to ask, each moment is looked at for where things move round the 
 
 The words are in one font, Anton, kept in `assets/fonts` under its open licence, so they look the same on a Mac and on the worker. The ball's time and where the clip is cut are found as for any reel; the crazy edit only changes what is laid over them. A crazy reel stays crazy when it is changed by hand and rebuilt, and making the reel plain again takes it all off. The player's first name is on the opening card and nowhere else.
 
-**On a phone.** Every page is laid out for a phone as well as a desk: nothing is wider than the screen, whatever is pressed is at least forty high, and a box that is typed in does not make the phone zoom. Under 640 wide the lists go to one column: a moment's badges and its Preview and Edit sit on a line under it, a reel's clip has its Up, Down, Style and Remove as four buttons under it, a long run of choices in the music is swiped sideways, and the button that carries a page on is as wide as the page. The public page shows the reel first and its clips two across. The rules are at the end of each file in `web/src/styles`, under "on a phone".
+**On a phone.** Every page is laid out for a phone as well as a desk: nothing is wider than the screen, whatever is pressed is at least forty high, and a box that is typed in does not make the phone zoom. Under 640 wide the lists go to one column: a moment's badges and its Preview and Edit sit on a line under it, a reel's clip has its Up, Down, Style and Remove as four buttons under it, a long run of choices in the music is swiped sideways, and the button that carries a page on is as wide as the page. The public page shows the reel first and its clips two across. The rules are at the end of each file in `web/src/styles`, under "on a phone". On the landing page a phone gets the same parts one under another, and only the cards in sight play.
 
 **The end card.** A built reel ends on two and a half seconds of card: "MADE WITH" over the Rinsta logo (`assets/rinsta-logo.png`) on a dark ground. The card has no sound: a song under the reel fades out before it. The reel's length on the page is still the cricket alone. The word is `CRICREEL_END_CARD`, RINSTA unless set, and `off` for no card; any other word is written out in place of the logo.
 
@@ -233,13 +233,12 @@ The switches are `STORE` (local or r2), `RUNNER` (local or modal) and `CRICREEL_
 
 ## Web layout
 
-`/` is the landing page: a WebGL strip of sample reels behind a glass rim. `/app` is the working app, in the same shape and colours as the clipping app: New match, Matches, a match page where you tick moments and build the reel, and the clip desk for hand edits.
+`/` is the landing page, laid out as the clipping app's is: one drawn frame that fits the window, with the name of the thing, two lines saying what it does, a strip of tall cards on a curve that drifts past and can be dragged, each playing a shot, and a way in; under it, panels saying how it works. The shots are ten clips from a real match in `web/public/reel` (`shot-01.mp4` to `shot-10.mp4`, each with a `.jpg` shown until it loads), cut as a reel's clips are but closer: 480 by 790, four seconds round the ball, close on the batter, with the 4, 6 or OUT a reel puts on them and without the score bar, so nobody's name is on the page. `uv run python tools/landing_shots.py <match id> <moment id> ...` cuts them again from any match on this machine whose moments are found, in the order the moments are given; the ten there now are from the Mount Ville match. `/app` is the working app, in the same shape and colours as the clipping app: New match, Matches, a match page where you tick moments and build the reel, and the clip desk for hand edits.
 
 ```
 web/src/api            calls to the backend, one file per area
 web/src/hooks          useMatch (a match and its reel), useDesk (the clip desk), useSession, useTheme
-web/src/components     ui/ (panel, field, badge), layout/Shell, lab/ (landing chrome), the desks
-web/src/lib/gallery    the landing strip: engine and shaders
+web/src/components     ui/ (panel, field, badge), layout/Shell, landing/strip (the landing page's cards), the desks
 web/src/pages          Landing, NewMatch, Matches, MatchPage, Desk
-web/src/styles         index.css (tokens and desk), app.css (app pages), lab.css (landing)
+web/src/styles         index.css (tokens and desk), app.css (app pages), landing.css (landing)
 ```
